@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/components/livechart.tsx","./src/pages/alarmspage.tsx","./src/pages/livepanelpage.tsx","./src/pages/managementpage.tsx","./src/pages/measurementspage.tsx","./src/pages/reportspage.tsx"],"version":"5.9.3"}
