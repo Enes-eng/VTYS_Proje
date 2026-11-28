@@ -68,37 +68,29 @@ export function MeasurementsPage({ sensors }: MeasurementsPageProps) {
 
   return (
     <div>
-      {/* Özet İstatistikler */}
       {!dbError && summary.length > 0 && (
-        <div className="grid-cards">
+        <div className="summary-strip">
           {summary.map((item) => (
-            <div key={item.sensor_id} className="card">
-              <div className="sensor-title">{item.sensor_adi}</div>
-              <div className="sensor-meta">
-                Deneme: {item.toplam_deneme} · Başarılı: {item.basarili_sayisi} · Başarısız: {item.basarisiz_sayisi}
+            <div key={item.sensor_id} className="stat-chip">
+              <div className="stat-chip-label">{item.sensor_adi}</div>
+              <div className="stat-chip-val">
+                {item.ortalama !== null ? `${item.ortalama.toLocaleString("tr-TR")} ${item.birim}` : "—"}
               </div>
-              <div className="sensor-reading" style={{ fontSize: "1.2rem" }}>
-                Ort:{" "}
-                {item.ortalama !== null
-                  ? `${item.ortalama.toLocaleString("tr-TR")} ${item.birim}`
-                  : "—"}
-              </div>
-              <div className="sensor-footer">
-                <span>Min: {item.minimum !== null ? `${item.minimum} ${item.birim}` : "—"}</span>
-                <span>Maks: {item.maksimum !== null ? `${item.maksimum} ${item.birim}` : "—"}</span>
+              <div className="stat-chip-sub">
+                {item.basarili_sayisi} başarılı · {item.basarisiz_sayisi} başarısız · Min/Maks:{" "}
+                {item.minimum !== null ? `${item.minimum}–${item.maksimum}` : "—"}
               </div>
             </div>
           ))}
         </div>
       )}
 
-      {/* Filtre Paneli */}
-      <div className="panel-section">
-        <div className="section-title">
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <Filter size={18} color="#38bdf8" />
-            Ölçüm Geçmişi ve Filtreleme
-          </span>
+      <div className="panel">
+        <div className="panel-header">
+          <h2 className="panel-title">
+            <Filter size={17} color="#2563eb" />
+            Ölçüm Kayıtları
+          </h2>
           <span className="sensor-meta">Toplam {total} kayıt</span>
         </div>
 
@@ -127,22 +119,12 @@ export function MeasurementsPage({ sensors }: MeasurementsPageProps) {
 
           <div className="field">
             <label>Başlangıç Zamanı</label>
-            <input
-              className="input"
-              type="datetime-local"
-              value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-            />
+            <input className="input" type="datetime-local" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
           </div>
 
           <div className="field">
             <label>Bitiş Zamanı</label>
-            <input
-              className="input"
-              type="datetime-local"
-              value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-            />
+            <input className="input" type="datetime-local" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
           </div>
 
           <div style={{ display: "flex", gap: "0.5rem" }}>
@@ -156,7 +138,6 @@ export function MeasurementsPage({ sensors }: MeasurementsPageProps) {
           </div>
         </div>
 
-        {/* Boş Sonuç vs Erişim Hatası Ayrımı */}
         {dbError ? (
           <div className="alert-banner error">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>

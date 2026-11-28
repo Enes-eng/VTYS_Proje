@@ -36,23 +36,25 @@ export function ReportsPage() {
 
   return (
     <div>
-      <div className="grid-cards">
-        <div className="card">
-          <div className="sensor-meta">Açık Alarm Sayısı</div>
-          <div className="sensor-reading">{data.acik_alarm_sayisi}</div>
+      <div className="summary-strip">
+        <div className="stat-chip">
+          <div className="stat-chip-label">Açık Alarm Sayısı</div>
+          <div className="stat-chip-val">{data.acik_alarm_sayisi}</div>
+          <div className="stat-chip-sub">Operatör onayı bekleyen aktif alarmlar</div>
         </div>
-        <div className="card">
-          <div className="sensor-meta">Bekleyen Karantina Kaydı</div>
-          <div className="sensor-reading">{data.bekleyen_karantina_sayisi}</div>
+        <div className="stat-chip">
+          <div className="stat-chip-label">Bekleyen Karantina Kaydı</div>
+          <div className="stat-chip-val">{data.bekleyen_karantina_sayisi}</div>
+          <div className="stat-chip-sub">Düzeltilip yeniden işlenebilir</div>
         </div>
       </div>
 
-      <div className="panel-section">
-        <div className="section-title">
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <BarChart3 size={18} color="#38bdf8" />
-            Sensör Güvenilirliği ve Ortalama Analizi (SQL JOIN + AGGREGATION)
-          </span>
+      <div className="panel">
+        <div className="panel-header">
+          <h2 className="panel-title">
+            <BarChart3 size={18} color="#2563eb" />
+            Sensör Güvenilirliği ve Ortalama Analizi
+          </h2>
           <button className="btn btn-sm" onClick={load}>
             <RefreshCw size={14} /> Yenile
           </button>
@@ -75,7 +77,7 @@ export function ReportsPage() {
               {data.sensor_guvenilirligi.map((r) => (
                 <tr key={r.sensor_id}>
                   <td className="mono">{r.cihaz_kodu}</td>
-                  <td>{r.sensor_adi}</td>
+                  <td><strong>{r.sensor_adi}</strong></td>
                   <td className="mono">{r.toplam}</td>
                   <td className="mono">{r.basarili}</td>
                   <td className="mono">{r.timeout_sayisi}</td>
@@ -92,8 +94,10 @@ export function ReportsPage() {
         </div>
       </div>
 
-      <div className="panel-section">
-        <div className="section-title">Konum Bazlı Alarm Dağılımı</div>
+      <div className="panel">
+        <div className="panel-header">
+          <h2 className="panel-title">Konum Bazlı Alarm Dağılımı</h2>
+        </div>
         {data.konum_alarm_ozeti.length === 0 ? (
           <div className="empty-state">Henüz alarm kaydı oluşmamış.</div>
         ) : (
@@ -110,7 +114,7 @@ export function ReportsPage() {
               <tbody>
                 {data.konum_alarm_ozeti.map((k) => (
                   <tr key={k.konum_adi}>
-                    <td>{k.konum_adi}</td>
+                    <td><strong>{k.konum_adi}</strong></td>
                     <td className="mono">{k.toplam_alarm}</td>
                     <td className="mono">{k.acik_alarm}</td>
                     <td className="mono">{k.kritik_alarm}</td>

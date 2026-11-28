@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, BarChart3, Bell, Cpu, Database, History, Settings, Wifi } from "lucide-react";
+import { Activity, BarChart3, Bell, Cpu, History, Settings } from "lucide-react";
 import { api, ApiError, setActiveUserId } from "./api";
 import { AlarmsPage } from "./pages/AlarmsPage";
 import { LivePanelPage } from "./pages/LivePanelPage";
@@ -9,6 +9,29 @@ import { ReportsPage } from "./pages/ReportsPage";
 import type { HealthStatus, Kullanici, LiveReading, Sensor } from "./types";
 
 type PageTab = "live" | "measurements" | "alarms" | "management" | "reports";
+
+const PAGE_META: Record<PageTab, { title: string; subtitle: string }> = {
+  live: {
+    title: "Canlı Sensör Paneli",
+    subtitle: "Gerçek zamanlı sensör değerleri, durum takibi ve anlık zaman serisi grafiği",
+  },
+  measurements: {
+    title: "Ölçüm Geçmişi ve Sorgulama",
+    subtitle: "Sensör, durum ve tarih-saat aralığına göre filtrelenmiş kalıcı ölçümler",
+  },
+  alarms: {
+    title: "Alarmlar ve Eşik Kuralları",
+    subtitle: "Otomatik alarm tetikleyicileri ve operatör onay akışı",
+  },
+  management: {
+    title: "Cihaz, Sensör ve Veri Yönetimi",
+    subtitle: "Arduino düğümleri, konumlar, kalibrasyon katsayıları ve karantina kayıtları",
+  },
+  reports: {
+    title: "İş Sorguları ve Performans Raporları",
+    subtitle: "Sensör güvenilirlik oranları, timeout analizi ve konum bazlı alarm dağılımı",
+  },
+};
 
 export function App() {
   const [tab, setTab] = useState<PageTab>("live");
@@ -59,7 +82,6 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [loadBootstrap]);
 
-  // WebSocket bağlantısı (FastAPI canlı panel akışı)
   useEffect(() => {
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
@@ -116,99 +138,136 @@ export function App() {
   const currentUser = users.find((u) => u.kullanici_id === selectedUserId);
   const canAdmin = currentUser?.rol_adi === "admin";
   const canOperate = currentUser?.rol_adi === "admin" || currentUser?.rol_adi === "operator";
+  const dbUnavailable = Boolean(globalDbError) || health?.database_connected === false;
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-icon">
-            <Cpu size={20} />
+    <div className="layout-shell">
+      <aside className="sidebar">
+        <div>
+          <div className="brand">
+            <div className="brand-icon">
+              <Cpu size={20} />
+            </div>
+            <div>
+              <h1 className="brand-title">Sensör Ağı</h1>
+              <p className="brand-sub">YMH303 · İzleme ve Yönetim</p>
+            </div>
           </div>
+
+          <nav className="sidebar-nav">
+            <button className={`nav-item ${tab === "live" ? "active" : ""}`} onClick={() => setTab("live")}>
+              <span className="nav-item-left">
+                <Activity size={17} /> Canlı Panel
+              </span>
+            </button>
+
+            <button
+              className={`nav-item ${tab === "measurements" ? "active" : ""}`}
+              onClick={() => setTab("measurements")}
+            >
+              <span className="nav-item-left">
+                <History size={17} /> Ölçümler
+              </span>
+            </button>
+
+            <button className={`nav-item ${tab === "alarms" ? "active" : ""}`} onClick={() => setTab("alarms")}>
+              <span className="nav-item-left">
+                <Bell size={17} /> Alarmlar
+              </span>
+              {openAlarmsCount > 0 && <span className="badge-count">{openAlarmsCount}</span>}
+            </button>
+
+            <button
+              className={`nav-item ${tab === "management" ? "active" : ""}`}
+              onClick={() => setTab("management")}
+            >
+              <span className="nav-item-left">
+                <Settings size={17} /> Yönetim
+              </span>
+            </button>
+
+            <button className={`nav-item ${tab === "reports" ? "active" : ""}`} onClick={() => setTab("reports")}>
+              <span className="nav-item-left">
+                <BarChart3 size={17} /> Raporlar
+              </span>
+            </button>
+          </nav>
+        </div>
+
+        <div className="sidebar-status">
+          <div className="sidebar-status-title">Altyapı Durumu</div>
+          <div className="status-row">
+            <span>Veritabanı</span>
+            <span className="status-dot-wrap">
+              <span className={`dot ${dbUnavailable ? "err" : "ok"}`} />
+              {dbUnavailable ? "Erişilemiyor" : "Bağlı"}
+            </span>
+          </div>
+          <div className="status-row">
+            <span>Canlı Akış (WS)</span>
+            <span className="status-dot-wrap">
+              <span className={`dot ${wsConnected ? "ok" : "warn"}`} />
+              {wsConnected ? "Aktif" : "Bağlanıyor"}
+            </span>
+          </div>
+          <div className="status-row">
+            <span>RabbitMQ</span>
+            <span className="status-dot-wrap">
+              <span className={`dot ${health?.rabbitmq_connected ? "ok" : "warn"}`} />
+              {health?.rabbitmq_connected ? "Bağlı" : "Bekleniyor"}
+            </span>
+          </div>
+        </div>
+      </aside>
+
+      <div className="workspace">
+        <header className="page-header">
           <div>
-            <h1>Sensör Ağı İzleme ve Yönetim Sistemi</h1>
-            <p>YMH303 Veri Tabanı Yönetim Sistemleri · PostgreSQL + RabbitMQ + FastAPI + React</p>
+            <h2 className="page-header-title">{PAGE_META[tab].title}</h2>
+            <p className="page-header-sub">{PAGE_META[tab].subtitle}</p>
           </div>
-        </div>
 
-        <div className="topbar-right">
-          <span className={`status-pill ${globalDbError || health?.database_connected === false ? "err" : "ok"}`}>
-            <Database size={14} />
-            {globalDbError || health?.database_connected === false ? "Veritabanına erişilemiyor" : "DB Bağlı"}
-          </span>
+          <div className="header-actions">
+            <select
+              className="select"
+              aria-label="Aktif Kullanıcı Rolü"
+              value={selectedUserId}
+              onChange={(e) => setSelectedUserId(Number(e.target.value))}
+            >
+              {users.map((u) => (
+                <option key={u.kullanici_id} value={u.kullanici_id}>
+                  {u.ad_soyad} ({u.rol_adi})
+                </option>
+              ))}
+            </select>
+          </div>
+        </header>
 
-          <span className={`status-pill ${wsConnected ? "ok" : "warn"}`}>
-            <Wifi size={14} />
-            {wsConnected ? "Canlı Akış Aktif" : "WS Bağlanıyor"}
-          </span>
-
-          <span className={`status-pill ${health?.rabbitmq_connected ? "ok" : "warn"}`}>
-            {health?.rabbitmq_connected ? "RabbitMQ Bağlı" : "RabbitMQ Bekleniyor"}
-          </span>
-
-          <select
-            className="select"
-            aria-label="Aktif Kullanıcı Rolü"
-            value={selectedUserId}
-            onChange={(e) => setSelectedUserId(Number(e.target.value))}
-          >
-            {users.map((u) => (
-              <option key={u.kullanici_id} value={u.kullanici_id}>
-                {u.ad_soyad} ({u.rol_adi})
-              </option>
-            ))}
-          </select>
-        </div>
-      </header>
-
-      <nav className="nav-tabs">
-        <button className={`nav-tab ${tab === "live" ? "active" : ""}`} onClick={() => setTab("live")}>
-          <Activity size={16} /> Canlı Panel
-        </button>
-        <button
-          className={`nav-tab ${tab === "measurements" ? "active" : ""}`}
-          onClick={() => setTab("measurements")}
-        >
-          <History size={16} /> Ölçümler
-        </button>
-        <button className={`nav-tab ${tab === "alarms" ? "active" : ""}`} onClick={() => setTab("alarms")}>
-          <Bell size={16} /> Alarmlar
-          {openAlarmsCount > 0 && <span className="badge-count">{openAlarmsCount}</span>}
-        </button>
-        <button
-          className={`nav-tab ${tab === "management" ? "active" : ""}`}
-          onClick={() => setTab("management")}
-        >
-          <Settings size={16} /> Cihaz / Sensör Yönetimi
-        </button>
-        <button className={`nav-tab ${tab === "reports" ? "active" : ""}`} onClick={() => setTab("reports")}>
-          <BarChart3 size={16} /> Raporlar
-        </button>
-      </nav>
-
-      <main className="main-content">
-        {tab === "live" && (
-          <LivePanelPage
-            sensors={sensors}
-            latestByKey={latestByKey}
-            historyByKey={historyByKey}
-            canOperate={canOperate}
-            onDataMutated={loadBootstrap}
-          />
-        )}
-        {tab === "measurements" && <MeasurementsPage sensors={sensors} />}
-        {tab === "alarms" && (
-          <AlarmsPage
-            sensors={sensors}
-            canOperate={canOperate}
-            canAdmin={canAdmin}
-            onDataMutated={loadBootstrap}
-          />
-        )}
-        {tab === "management" && (
-          <ManagementPage canAdmin={canAdmin} canOperate={canOperate} onDataMutated={loadBootstrap} />
-        )}
-        {tab === "reports" && <ReportsPage />}
-      </main>
+        <main className="main-content">
+          {tab === "live" && (
+            <LivePanelPage
+              sensors={sensors}
+              latestByKey={latestByKey}
+              historyByKey={historyByKey}
+              canOperate={canOperate}
+              onDataMutated={loadBootstrap}
+            />
+          )}
+          {tab === "measurements" && <MeasurementsPage sensors={sensors} />}
+          {tab === "alarms" && (
+            <AlarmsPage
+              sensors={sensors}
+              canOperate={canOperate}
+              canAdmin={canAdmin}
+              onDataMutated={loadBootstrap}
+            />
+          )}
+          {tab === "management" && (
+            <ManagementPage canAdmin={canAdmin} canOperate={canOperate} onDataMutated={loadBootstrap} />
+          )}
+          {tab === "reports" && <ReportsPage />}
+        </main>
+      </div>
     </div>
   );
 }

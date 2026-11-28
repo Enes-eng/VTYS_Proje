@@ -15,10 +15,10 @@ export function AlarmsPage({ sensors, canOperate, canAdmin, onDataMutated }: Ala
   const [rules, setRules] = useState<EsikKurali[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [noteById, setNoteById] = useState<Record<number, string>>({});
+  const [showRuleForm, setShowRuleForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  // Yeni Kural Formu
   const [sensorId, setSensorId] = useState<string>("");
   const [kuralAdi, setKuralAdi] = useState<string>("");
   const [op, setOp] = useState<">" | ">=" | "<" | "<=" | "disinda">(">");
@@ -88,28 +88,11 @@ export function AlarmsPage({ sensors, canOperate, canAdmin, onDataMutated }: Ala
         seviye,
       });
       setKuralAdi("");
+      setShowRuleForm(false);
       setSuccess("Eşik kuralı eklendi.");
       await loadData();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Kural eklenemedi.");
-    }
-  };
-
-  const handleToggleRule = async (rule: EsikKurali) => {
-    try {
-      await api.toggleRule(rule.kural_id, !rule.aktif);
-      await loadData();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Kural güncellenemedi.");
-    }
-  };
-
-  const handleDeleteRule = async (kuralId: number) => {
-    try {
-      await api.deleteRule(kuralId);
-      await loadData();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Kural silinemedi.");
     }
   };
 
@@ -128,18 +111,13 @@ export function AlarmsPage({ sensors, canOperate, canAdmin, onDataMutated }: Ala
         </div>
       )}
 
-      {/* Alarmlar */}
-      <div className="panel-section">
-        <div className="section-title">
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <Bell size={18} color="#f59e0b" />
-            Alarm Merkezi ve Onaylama
-          </span>
-          <select
-            className="select"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-          >
+      <div className="panel">
+        <div className="panel-header">
+          <h2 className="panel-title">
+            <Bell size={18} color="#d97706" />
+            Alarm Merkezi
+          </h2>
+          <select className="select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="">Tüm Durumlar</option>
             <option value="acik">Açık Alarmlar</option>
             <option value="onaylandi">Onaylananlar</option>
@@ -178,9 +156,7 @@ export function AlarmsPage({ sensors, canOperate, canAdmin, onDataMutated }: Ala
                       <span className={`badge badge-${a.durum}`}>{a.durum}</span>
                     </td>
                     <td>
-                      {a.onaylayan_adi
-                        ? `${a.onaylayan_adi} (${a.onay_notu || "Not yok"})`
-                        : "—"}
+                      {a.onaylayan_adi ? `${a.onaylayan_adi} (${a.onay_notu || "Not yok"})` : "—"}
                     </td>
                     <td>
                       {a.durum === "acik" && (
@@ -223,87 +199,93 @@ export function AlarmsPage({ sensors, canOperate, canAdmin, onDataMutated }: Ala
         )}
       </div>
 
-      {/* Eşik Kuralları */}
-      <div className="panel-section">
-        <div className="section-title">
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <ShieldAlert size={18} color="#38bdf8" />
-            Eşik Kuralları (Otomatik Alarm Koşulları)
-          </span>
+      <div className="panel">
+        <div className="panel-header">
+          <h2 className="panel-title">
+            <ShieldAlert size={18} color="#2563eb" />
+            Eşik Kuralları ({rules.length})
+          </h2>
+          <button
+            className="btn btn-primary btn-sm"
+            onClick={() => setShowRuleForm((v) => !v)}
+            disabled={!canOperate}
+          >
+            <Plus size={14} />
+            {showRuleForm ? "Formu Kapat" : "Yeni Kural Ekle"}
+          </button>
         </div>
 
-        <form onSubmit={handleCreateRule} className="form-grid" style={{ marginBottom: "1rem" }}>
-          <div className="field">
-            <label>Sensör</label>
-            <select className="select" value={sensorId} onChange={(e) => setSensorId(e.target.value)}>
-              {sensors.map((s) => (
-                <option key={s.sensor_id} value={s.sensor_id}>
-                  {s.sensor_adi} ({s.birim})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label>Kural Adı</label>
-            <input
-              className="input"
-              required
-              placeholder="Örn: Kritik Yakınlık"
-              value={kuralAdi}
-              onChange={(e) => setKuralAdi(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>Operatör</label>
-            <select
-              className="select"
-              value={op}
-              onChange={(e) => setOp(e.target.value as ">" | ">=" | "<" | "<=" | "disinda")}
-            >
-              <option value=">">&gt; (Büyüktür)</option>
-              <option value=">=">&gt;= (Büyük Eşit)</option>
-              <option value="<">&lt; (Küçüktür)</option>
-              <option value="<=">&lt;= (Küçük Eşit)</option>
-              <option value="disinda">Aralık Dışında</option>
-            </select>
-          </div>
-          <div className="field">
-            <label>Alt Eşik</label>
-            <input
-              className="input"
-              type="number"
-              step="0.1"
-              value={esikMin}
-              onChange={(e) => setEsikMin(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>Üst Eşik</label>
-            <input
-              className="input"
-              type="number"
-              step="0.1"
-              value={esikMax}
-              onChange={(e) => setEsikMax(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>Seviye</label>
-            <select
-              className="select"
-              value={seviye}
-              onChange={(e) => setSeviye(e.target.value as "bilgi" | "uyari" | "kritik")}
-            >
-              <option value="bilgi">Bilgi</option>
-              <option value="uyari">Uyarı</option>
-              <option value="kritik">Kritik</option>
-            </select>
-          </div>
-          <button className="btn btn-primary" type="submit" disabled={!canOperate}>
-            <Plus size={15} />
-            Kural Ekle
-          </button>
-        </form>
+        {showRuleForm && (
+          <form
+            onSubmit={handleCreateRule}
+            className="form-grid"
+            style={{
+              marginBottom: "1rem",
+              padding: "0.9rem",
+              background: "var(--bg-subtle)",
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border)",
+            }}
+          >
+            <div className="field">
+              <label>Sensör</label>
+              <select className="select" value={sensorId} onChange={(e) => setSensorId(e.target.value)}>
+                {sensors.map((s) => (
+                  <option key={s.sensor_id} value={s.sensor_id}>
+                    {s.sensor_adi} ({s.birim})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label>Kural Adı</label>
+              <input
+                className="input"
+                required
+                placeholder="Örn: Kritik Yakınlık"
+                value={kuralAdi}
+                onChange={(e) => setKuralAdi(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label>Operatör</label>
+              <select
+                className="select"
+                value={op}
+                onChange={(e) => setOp(e.target.value as ">" | ">=" | "<" | "<=" | "disinda")}
+              >
+                <option value=">">&gt; (Büyüktür)</option>
+                <option value=">=">&gt;= (Büyük Eşit)</option>
+                <option value="<">&lt; (Küçüktür)</option>
+                <option value="<=">&lt;= (Küçük Eşit)</option>
+                <option value="disinda">Aralık Dışında</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>Alt Eşik</label>
+              <input className="input" type="number" step="0.1" value={esikMin} onChange={(e) => setEsikMin(e.target.value)} />
+            </div>
+            <div className="field">
+              <label>Üst Eşik</label>
+              <input className="input" type="number" step="0.1" value={esikMax} onChange={(e) => setEsikMax(e.target.value)} />
+            </div>
+            <div className="field">
+              <label>Seviye</label>
+              <select
+                className="select"
+                value={seviye}
+                onChange={(e) => setSeviye(e.target.value as "bilgi" | "uyari" | "kritik")}
+              >
+                <option value="bilgi">Bilgi</option>
+                <option value="uyari">Uyarı</option>
+                <option value="kritik">Kritik</option>
+              </select>
+            </div>
+            <button className="btn btn-primary" type="submit" disabled={!canOperate}>
+              Kaydet
+            </button>
+          </form>
+        )}
 
         <div className="table-wrap">
           <table>
@@ -320,7 +302,7 @@ export function AlarmsPage({ sensors, canOperate, canAdmin, onDataMutated }: Ala
             <tbody>
               {rules.map((r) => (
                 <tr key={r.kural_id}>
-                  <td>{r.sensor_adi}</td>
+                  <td><strong>{r.sensor_adi}</strong></td>
                   <td>{r.kural_adi}</td>
                   <td className="mono">
                     {r.kosul_operatoru} {r.esik_min ?? ""} {r.esik_min !== null && r.esik_max !== null ? ".." : ""}{" "}
@@ -332,7 +314,7 @@ export function AlarmsPage({ sensors, canOperate, canAdmin, onDataMutated }: Ala
                   <td>
                     <button
                       className="btn btn-sm"
-                      onClick={() => handleToggleRule(r)}
+                      onClick={() => api.toggleRule(r.kural_id, !r.aktif).then(loadData).catch((e) => setError(e.message))}
                       disabled={!canOperate}
                     >
                       {r.aktif ? "Aktif" : "Pasif"}
@@ -341,7 +323,7 @@ export function AlarmsPage({ sensors, canOperate, canAdmin, onDataMutated }: Ala
                   <td>
                     <button
                       className="btn btn-danger btn-sm"
-                      onClick={() => handleDeleteRule(r.kural_id)}
+                      onClick={() => api.deleteRule(r.kural_id).then(loadData).catch((e) => setError(e.message))}
                       disabled={!canAdmin}
                     >
                       <Trash2 size={14} />
