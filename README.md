@@ -6,11 +6,15 @@ doğrulayan, saklayan ve izleyen sistem. Puanın ağırlığı donanımda değil
 ilişkisel şema, kısıtlar, mesaj kuyruğu güvenilirliği, sorgular ve testler.
 
 ```
-Arduino ─► seri port ─► Python publisher ─► RabbitMQ (topic exchange: sensor.topic)
-                                              ├─► veritabanı yazıcı ─► PostgreSQL ─► FastAPI ─► React arayüz
-                                              ├─► alarm kontrol
-                                              ├─► canlı panel ───────────────────► WebSocket ─► React arayüz
-                                              └─► karantina kuyruğu (bozuk veri / dead-letter)
+Arduino → seri port → publisher → RabbitMQ (sensor.#) → veritabanı yazıcı
+                                                           ↓
+                                                   PostgreSQL + outbox
+                                                           ↓
+                                                RabbitMQ (islenmis.#)
+                                                  ├→ alarm kontrol
+                                                  └→ canlı panel → WebSocket → React
+
+Bozuk veri → karantina kuyruğu → karantina kaydedici → PostgreSQL
 ```
 
 ## İçindekiler
@@ -92,9 +96,24 @@ Tarayıcıdan <http://localhost:5173> adresine gidin. Arayüz sağ üstten kulla
 (`admin`, `operator`, `izleyici`); yazma işlemleri bu role göre yetkilendirilir.
 
 ### 2.5 Verinin sisteme girmesi
-Bu depodaki bileşenler: şema + tohum veri, FastAPI, React arayüzü, Docker Compose. Arduino kodu,
-Python publisher/simülatör `origin/gorev-1-donanim` dalındadır; henüz bu dala birleşmemiştir.
-RabbitMQ yazıcı/alarm/karantina tüketicileri `backend/app/workers.py` içindedir. Bu sırada veri el ile şu şekilde verilebilir:
+**Arduino / simülatör → RabbitMQ → yazıcı → PostgreSQL → alarm ve canlı panel.**
+Önce bölüm 2.2'deki `workers` servisini başlatın; ham ölçümleri kalıcı olarak kaydeden tüketici budur.
+Canlı panel yalnızca kaydedilmiş ölçüm ve alarm olaylarını `islenmis.#` üzerinden alır.
+Publisher ayrıntıları: [`publisher/README.md`](publisher/README.md).
+```powershell
+cd publisher
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python publisher.py seri --port COM3          # Gerçek Arduino (Serial Monitor kapalı olmalı)
+python publisher.py sim                       # Arduino yoksa simülatör
+python publisher.py sim --senaryo kopma       # donmus | kopma | ani_sicrama
+python publisher.py dosya ..\ornek_veri\hatali_veri_testi.txt
+```
+
+Biçimi bozuk satırlar publisher tarafından, aralık dışı/tanımsız sensör gibi iş kuralı hataları
+ise yazıcı tarafından karantinaya yönlendirilir. `karantina` kuyruğunu destek tüketicisi DB'ye kaydeder.
+Veri el ile de verilebilir:
 ```bash
 curl -X POST http://localhost:8000/api/measurements/ingest-raw \
   -H "X-User-Id: 1" -H "Content-Type: application/json" \
@@ -115,6 +134,10 @@ Bozuk satır `422` döner ve karantina tablosuna düşer.
 | `db/ER_DIYAGRAMI.md` | Veritabanı ilişkilerinin ER diyagramı |
 | `backend/tests/` | Testler (bkz. bölüm 4) |
 | `frontend/` | React + TypeScript + Vite arayüz |
+| `arduino/` | Arduino kodu (sonar + DHT11 + LDR); bağlantılar `docs/donanim/donanim.md` |
+| `publisher/` | Seri port / simülatör / log dosyası → RabbitMQ publisher (Görev 1) |
+| `ornek_veri/` | Gerçek Arduino logları ve hatalı veri test dosyası |
+| `docs/donanim/` | Bağlantı şeması, sensör fotoğrafları, karşılaşılan donanım sorunları |
 
 ## 4. Testler
 
