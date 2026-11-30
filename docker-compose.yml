@@ -21,12 +21,17 @@ services:
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
     container_name: sensor_rabbitmq
+    # RabbitMQ düğüm adı hostname'den türer; sabit hostname + volume olmadan konteyner yeniden
+    # yaratıldığında kuyruklar ve kalıcı mesajlar kaybolur.
+    hostname: sensor-rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
     ports:
       - "5672:5672"
       - "15672:15672"
+    volumes:
+      - rabbit_data:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "ping"]
       interval: 10s
@@ -35,3 +40,4 @@ services:
 
 volumes:
   pg_data:
+  rabbit_data:

@@ -1,52 +1,158 @@
 # Sensör Ağı İzleme ve Yönetim Sistemi (YMH303)
 
-Ankara Üniversitesi Yazılım Mühendisliği **YMH303 Veri Tabanı Yönetim Sistemleri** dönem projesi kapsamında geliştirilen **Veritabanı + RabbitMQ + FastAPI + React** tabanlı sensör izleme ve yönetim uygulaması.
+Ankara Üniversitesi Yazılım Mühendisliği **YMH303 Veri Tabanı Yönetim Sistemleri** dönem projesi.
+Arduino'ya bağlı sensörlerden (HC-SR04 mesafe, DHT11 sıcaklık/nem, LDR ışık) gelen ölçümleri toplayan,
+doğrulayan, saklayan ve izleyen sistem. Puanın ağırlığı donanımda değil **veri katmanındadır**:
+ilişkisel şema, kısıtlar, mesaj kuyruğu güvenilirliği, sorgular ve testler.
 
-## Mimari ve Klasör Yapısı
+```
+Arduino ─► seri port ─► Python publisher ─► RabbitMQ (topic exchange: sensor.topic)
+                                              ├─► veritabanı yazıcı ─► PostgreSQL ─► FastAPI ─► React arayüz
+                                              ├─► alarm kontrol
+                                              ├─► canlı panel ───────────────────► WebSocket ─► React arayüz
+                                              └─► karantina kuyruğu (bozuk veri / dead-letter)
+```
 
-- `db/01_schema.sql` — PostgreSQL 3NF ilişkisel şema (`rol`, `kullanici`, `konum`, `cihaz`, `sensor`, `kalibrasyon`, `olcum`, `esik_kurali`, `alarm`, `karantina_kaydi`), kısıtlar ve indeksler.
-- `db/02_seed.sql` — Roller, örnek kullanıcılar, `ARD01` cihazı, `HC-SR04`, `DHT11` (sıcaklık + nem), `LDR` sensör kanalları ve varsayılan eşik kuralları.
-- `db/SCHEMA_SOZLESMESI.md` — Donanım/tüketici/sorgu ekipleri için ortak tablo ve RabbitMQ JSON sözleşmesi.
-- `docker-compose.yml` — PostgreSQL 16 + RabbitMQ (Management UI dahil) servisleri.
-- `backend/` — FastAPI REST API + RabbitMQ `canli_panel` tüketicisi + WebSocket (`/ws/live`).
-- `frontend/` — React + TypeScript + Vite kullanıcı arayüzü.
+## İçindekiler
+1. [Gereksinimler](#1-gereksinimler)
+2. [Hızlı başlangıç](#2-hızlı-başlangıç)
+3. [Klasör yapısı](#3-klasör-yapısı)
+4. [Testler](#4-testler)
+5. [Sunum öncesi kontrol listesi](#5-sunum-öncesi-kontrol-listesi)
+6. [Sorun giderme](#6-sorun-giderme)
 
-## Kurulum ve Çalıştırma
+## 1. Gereksinimler
 
-### 1. Veritabanı ve RabbitMQ (Docker Compose)
+| Araç | Sürüm | Ne için |
+|---|---|---|
+| Docker Desktop (Compose v2) | güncel | PostgreSQL 16 + RabbitMQ 3.13 |
+| Python | 3.11+ | FastAPI backend ve testler |
+| Node.js | 20+ | React arayüzü |
+| Arduino IDE + `DHT sensor library` (Adafruit) | — | yalnızca gerçek donanım için |
+
+Gerçek Arduino yoksa sistem simülatörle de gösterilebilir (donanım ekibinin simülatör betiği).
+
+## 2. Hızlı başlangıç
+
+Aşağıdaki komutlar proje kök dizininde verilir (PowerShell veya bash).
+
+### 2.1 Veritabanı + RabbitMQ (tek komut)
 ```bash
 docker compose up -d
+docker compose ps          # iki servis de "healthy" olana kadar bekleyin
 ```
-PostgreSQL `5432`, RabbitMQ `5672` ve yönetim paneli `15672` portlarında açılır; `db/01_schema.sql` ve `db/02_seed.sql` otomatik çalışır.
+* PostgreSQL `localhost:5432` (kullanıcı `sensor_user`, parola `sensor_pass`, veritabanı `sensor_db`).
+  İlk açılışta `db/01_schema.sql` ve `db/02_seed.sql` **otomatik** yüklenir.
+* RabbitMQ `localhost:5672`, yönetim paneli <http://localhost:15672> (`guest` / `guest`).
+* Veriler `pg_data` ve `rabbit_data` volume'larında saklanır; `docker compose down` veriyi silmez.
 
-### 2. Backend (FastAPI)
+Kontrol:
 ```bash
+docker compose exec postgres psql -U sensor_user -d sensor_db -c "SELECT sensor_kodu, birim FROM sensor;"
+```
+Beklenen: `SONAR01`, `DHT11_TEMP`, `DHT11_HUM`, `LDR01` (4 satır).
+
+### 2.2 Backend (FastAPI)
+```powershell
 cd backend
 python -m venv .venv
-# Windows PowerShell:
-.\.venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1        # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-# .env dosyasını kök dizinde .env.example'dan kopyalayın
 uvicorn app.main:app --reload --port 8000
 ```
+* API belgeleri: <http://localhost:8000/docs>, sağlık: <http://localhost:8000/api/health>
+* Varsayılan ayarlar `docker-compose.yml` ile uyumludur; değiştirmek isterseniz kökteki `.env.example`
+  dosyasını `backend/.env` olarak kopyalayıp düzenleyin (compose'un `POSTGRES_*` değişkenleri için
+  kök dizindeki `.env` kullanılır).
 
-> **Hızlı yerel demo (PostgreSQL olmadan SQLite ile test etmek için):**
-> `DATABASE_URL=sqlite:///./local_demo.db` ve `RABBITMQ_ENABLED=false` ayarlayıp `python -m app.seed_db` çalıştırabilirsiniz.
+> **PostgreSQL/Docker olmadan hızlı demo:** `DATABASE_URL=sqlite:///./local_demo.db` ve
+> `RABBITMQ_ENABLED=false` ayarlayıp `python -m app.seed_db` çalıştırın. Canlı akış yalnızca
+> `POST /api/measurements/ingest` ile beslenir.
 
-### 3. Frontend (React)
+### 2.3 Frontend (React)
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-Tarayıcıdan `http://localhost:5173` adresine gidin.
+Tarayıcıdan <http://localhost:5173> adresine gidin. Arayüz sağ üstten kullanıcı rolü seçtirir
+(`admin`, `operator`, `izleyici`); yazma işlemleri bu role göre yetkilendirilir.
 
-## Testleri Çalıştırma
+### 2.4 Verinin sisteme girmesi
+Bu depodaki bileşenler: şema + tohum veri, FastAPI, React arayüzü, Docker Compose. Arduino kodu,
+Python publisher/simülatör ve RabbitMQ tüketicileri ilgili görev sahipleri tarafından eklenir; eklendiğinde
+çalıştırma komutları buraya yazılmalıdır. Bu sırada veri el ile şu şekilde verilebilir:
 ```bash
+curl -X POST http://localhost:8000/api/measurements/ingest-raw \
+  -H "X-User-Id: 1" -H "Content-Type: application/json" \
+  -d '{"ham_satir": "ARD01,SONAR01,1,1000,24.6,OK"}'
+```
+Satır biçimi: `CİHAZ,SENSÖR,SIRA_NO,ZAMAN_MS,DEĞER,OK|TIMEOUT` (Arduino çıktısı, 115200 baud).
+Bozuk satır `422` döner ve karantina tablosuna düşer.
+
+## 3. Klasör yapısı
+
+| Yol | İçerik |
+|---|---|
+| `db/01_schema.sql`, `db/02_seed.sql` | 3NF şema, kısıtlar, indeksler; roller, `ARD01` cihazı, 4 sensör kanalı, eşik kuralları |
+| `db/SCHEMA_SOZLESMESI.md` | Ekipler arası tablo ve mesaj (JSON) sözleşmesi |
+| `docker-compose.yml` | PostgreSQL + RabbitMQ |
+| `backend/app/` | FastAPI uygulaması, canlı panel tüketicisi, WebSocket (`/ws/live`) |
+| `backend/tests/` | Testler (bkz. bölüm 4) |
+| `frontend/` | React + TypeScript + Vite arayüz |
+
+## 4. Testler
+
+| Dosya | Ne doğrular | Docker gerekir mi? |
+|---|---|---|
+| `tests/test_api.py` | Tohum veri, ingest, alarm, roller, kalibrasyon, karantina, WebSocket | Hayır (geçici SQLite) |
+| `tests/test_veri_kalitesi.py` | 9 geçerli + 3 TIMEOUT + 23 geçersiz ölçüm örneği, sınır değerleri, NaN/∞, boş sonuç ↔ erişim hatası, mükerrer teslim | Hayır |
+| `tests/test_db_kisitlari.py` | `tests/sql/kisit_kontrolleri.sql` içindeki 29 şema kısıtı vakası + 16 işçili eşzamanlı yazma ve alarm onayı | **PostgreSQL** (yoksa atlanır) |
+| `tests/test_yeniden_baslatma.py` | RabbitMQ yeniden başlatma/yeniden yaratma sonrası mesaj kaybı, ack edilmemiş mesajın yeniden teslimi, dead-letter | **RabbitMQ** (yoksa atlanır; yeniden başlatma testi `docker` ister) |
+
+```powershell
 cd backend
-.\.venv\Scripts\pytest -v
+.\.venv\Scripts\Activate.ps1
+python -m pytest -m "not integration" -v     # Docker'sız: hızlı set
+python -m pytest -v                          # docker compose up -d açıkken: tamamı
+python -m pytest -rs                         # atlanan testlerin nedenini göster
+cd ..\frontend; npm run build                # arayüz derleme/tip denetimi
 ```
+
+Şema kısıtlarını psql ile de (sunumda canlı göstermek için) çalıştırabilirsiniz; script hiçbir kalıntı bırakmaz:
 ```bash
-cd frontend
-npm run build
+# bash / macOS / Linux
+docker compose exec -T postgres psql -U sensor_user -d sensor_db < backend/tests/sql/kisit_kontrolleri.sql
 ```
+```powershell
+# PowerShell ("<" yönlendirmesi yoktur)
+Get-Content backend\tests\sql\kisit_kontrolleri.sql -Raw | docker compose exec -T postgres psql -U sensor_user -d sensor_db
+```
+Son tablo `GECTI/KALDI` sütunu ile bitiş özetini verir. Bilinen tek `KALDI`: PostgreSQL `NUMERIC`
+`NaN` değerini kabul eder; uygulama katmanı bunu engeller, şemaya `CHECK (deger IS NULL OR deger <> 'NaN')`
+eklenirse vaka da geçer (pytest'te `xfail` işaretlidir).
+
+## 5. Sunum öncesi kontrol listesi
+- [ ] `docker compose ps` → postgres ve rabbitmq **healthy**
+- [ ] <http://localhost:8000/api/health> → `database_connected: true`
+- [ ] Arayüzde **Canlı İzleme**: başlangıçta "İlk ölçüm bekleniyor"; veri gelince mesafe, sıcaklık, nem kartları sayfa yenilemeden güncellenir
+- [ ] Kitabı sonara yaklaştırın → mesafe kartı düşer, sıcaklık/nem kartları güncellenmeye devam eder
+- [ ] Sonarın önünü açık bırakın (yankı yok) → kartta **"Yankı alınamadı"**; eski değer güncelmiş gibi kalmaz
+- [ ] **Ölçüm Geçmişi** → sensör `HC-SR04` + son birkaç dakikayı kapsayan başlangıç/bitiş zamanı → az önceki hareket tabloda saatiyle görünür; TIMEOUT satırında değer `—`; aralıkta kayıt yoksa "Bu aralıkta ölçüm yok"
+- [ ] Veri akışı durunca "Son kayıt N saniye önce" görünür
+- [ ] `docker compose restart rabbitmq` sonrası sistem toparlanır, kayıp mesaj yok (bölüm 4'teki test aynısını otomatik yapar)
+- [ ] `python -m pytest -v` temiz
+
+## 6. Sorun giderme
+
+| Belirti | Neden / çözüm |
+|---|---|
+| `port is already allocated` (5432/5672/15672) | Makinede yerel PostgreSQL/RabbitMQ çalışıyor; durdurun veya `docker-compose.yml` içindeki port eşlemesini değiştirin. |
+| Şema/tohum veri değişti ama tablolara yansımadı | `docker-entrypoint-initdb.d` betikleri yalnızca **boş** volume'da çalışır: `docker compose down -v && docker compose up -d` (tüm veriyi siler). |
+| API `Veritabanına erişilemiyor` (503) | Postgres hazır değil: `docker compose ps`, `docker compose logs postgres`. `DATABASE_URL` doğru mu? |
+| Arayüz kenar çubuğunda RabbitMQ "Bekleniyor" | RabbitMQ henüz `healthy` değil ya da `RABBITMQ_URL` yanlış. Backend 5 sn'de bir yeniden dener, yeniden başlatmaya gerek yoktur. |
+| `pytest` bulunamıyor | `python -m pytest` kullanın ve sanal ortamın etkin olduğundan emin olun. |
+| `Activate.ps1` çalışmıyor | PowerShell: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. |
+| DB/RabbitMQ testleri "skipped" | Docker servisleri kapalı; `docker compose up -d` sonrası tekrar çalıştırın (`-rs` nedeni gösterir). |
+| Seri porttan veri gelmiyor | Arduino Serial Monitor açıkken port meşgul olur; kapatın. Port adı `COMx` (Windows) / `/dev/ttyACM0` (Linux) olmalı, baud **115200**. |
+| DHT11 hep hata veriyor | Veri bacağı ile 5V arasında 10 kΩ pull-up olmalı; `DHT sensor library` (Adafruit) + `Adafruit Unified Sensor` yüklü olmalı. |

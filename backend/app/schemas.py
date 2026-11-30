@@ -164,7 +164,9 @@ class OlcumIngest(BaseModel):
     cihaz_kodu: str = Field(min_length=1, max_length=30)
     sensor_kodu: str = Field(min_length=1, max_length=40)
     sira_no: int = Field(ge=0)
-    deger: float | None = None
+    # NaN / ±inf kabul edilmez: Decimal dönüşümünde InvalidOperation (HTTP 500) üretir ve
+    # PostgreSQL NUMERIC 'NaN' değerini sessizce saklayabilir.
+    deger: float | None = Field(default=None, allow_inf_nan=False)
     durum: Literal["OK", "TIMEOUT", "HATALI"] = "OK"
     cihaz_zamani_ms: int | None = Field(default=None, ge=0)
     olcum_zamani: datetime | None = None
