@@ -79,9 +79,19 @@ Tarayıcıdan <http://localhost:5173> adresine gidin. Arayüz sağ üstten kulla
 (`admin`, `operator`, `izleyici`); yazma işlemleri bu role göre yetkilendirilir.
 
 ### 2.4 Verinin sisteme girmesi
-Bu depodaki bileşenler: şema + tohum veri, FastAPI, React arayüzü, Docker Compose. Arduino kodu,
-Python publisher/simülatör ve RabbitMQ tüketicileri ilgili görev sahipleri tarafından eklenir; eklendiğinde
-çalıştırma komutları buraya yazılmalıdır. Bu sırada veri el ile şu şekilde verilebilir:
+**Arduino / simülatör → RabbitMQ (Görev 1).** Ayrıntılar: [`publisher/README.md`](publisher/README.md).
+Ölçüm mesajlarının bir kuyruğa ulaşması için backend'in (`canli_panel`) çalışıyor olması gerekir.
+```powershell
+cd publisher
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python publisher.py seri --port COM3          # Gerçek Arduino (Arduino IDE Serial Monitor kapalı olmalı)
+python publisher.py sim                       # Arduino yoksa simülatör
+python publisher.py sim --senaryo kopma       # Senaryolar: donmus | kopma | ani_sicrama
+python publisher.py dosya ..\ornek_veri\hatali_veri_testi.txt   # Bozuk satırlar 'karantina' kuyruğuna düşer
+```
+Veritabanına yazan RabbitMQ tüketicisi ilgili görev sahibi tarafından eklenir. Veri el ile de verilebilir:
 ```bash
 curl -X POST http://localhost:8000/api/measurements/ingest-raw \
   -H "X-User-Id: 1" -H "Content-Type: application/json" \
@@ -100,6 +110,10 @@ Bozuk satır `422` döner ve karantina tablosuna düşer.
 | `backend/app/` | FastAPI uygulaması, canlı panel tüketicisi, WebSocket (`/ws/live`) |
 | `backend/tests/` | Testler (bkz. bölüm 4) |
 | `frontend/` | React + TypeScript + Vite arayüz |
+| `arduino/` | Arduino kodu (sonar + DHT11 + LDR); bağlantılar `docs/donanim/donanim.md` |
+| `publisher/` | Seri port / simülatör / log dosyası → RabbitMQ publisher (Görev 1) |
+| `ornek_veri/` | Gerçek Arduino logları ve hatalı veri test dosyası |
+| `docs/donanim/` | Bağlantı şeması, sensör fotoğrafları, karşılaşılan donanım sorunları |
 
 ## 4. Testler
 
