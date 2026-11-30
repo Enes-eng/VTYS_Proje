@@ -65,6 +65,7 @@ export interface Olcum {
   sensor_adi: string;
   olcum_buyuklugu: string;
   birim: string;
+  oturum_id: string;
   sira_no: number;
   ham_deger: number | null;
   deger: number | null;

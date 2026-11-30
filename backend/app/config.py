@@ -8,7 +8,10 @@ class Settings(BaseSettings):
     rabbitmq_url: str = "amqp://guest:guest@localhost:5672/"
     rabbitmq_exchange: str = "sensor.topic"
     rabbitmq_live_queue: str = "canli_panel"
-    rabbitmq_routing_key: str = "sensor.#"
+    rabbitmq_routing_key: str = "islenmis.#"
+    rabbitmq_writer_queue: str = "veritabani_yazici"
+    rabbitmq_alarm_queue: str = "alarm_kontrol"
+    rabbitmq_quarantine_queue: str = "karantina"
     rabbitmq_enabled: bool = True
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 

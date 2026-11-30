@@ -1,42 +1,4 @@
-import os
-import tempfile
 from fastapi.testclient import TestClient
-import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
-os.environ["RABBITMQ_ENABLED"] = "false"
-
-from app.database import Base, get_db  # noqa: E402
-from app.main import app  # noqa: E402
-from app.seed_db import ensure_seed_data  # noqa: E402
-
-
-@pytest.fixture()
-def client():
-    fd, db_path = tempfile.mkstemp(suffix=".db")
-    os.close(fd)
-    test_engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
-    TestingSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False, expire_on_commit=False)
-
-    Base.metadata.create_all(bind=test_engine)
-    with TestingSessionLocal() as db:
-        ensure_seed_data(db)
-
-    def override_get_db():
-        db = TestingSessionLocal()
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as c:
-        yield c
-    app.dependency_overrides.clear()
-    test_engine.dispose()
-    if os.path.exists(db_path):
-        os.remove(db_path)
 
 
 def test_seed_and_health(client: TestClient):

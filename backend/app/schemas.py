@@ -163,12 +163,13 @@ class KalibrasyonOut(BaseModel):
 class OlcumIngest(BaseModel):
     cihaz_kodu: str = Field(min_length=1, max_length=30)
     sensor_kodu: str = Field(min_length=1, max_length=40)
-    sira_no: int = Field(ge=0)
+    oturum_id: str = Field(default="manuel", min_length=1, max_length=36, pattern=r"^\S+$")
+    sira_no: int = Field(ge=0, le=9223372036854775807)
     # NaN / ±inf kabul edilmez: Decimal dönüşümünde InvalidOperation (HTTP 500) üretir ve
     # PostgreSQL NUMERIC 'NaN' değerini sessizce saklayabilir.
-    deger: float | None = Field(default=None, allow_inf_nan=False)
+    deger: float | None = Field(default=None, allow_inf_nan=False, ge=-99999999.9999, le=99999999.9999)
     durum: Literal["OK", "TIMEOUT", "HATALI"] = "OK"
-    cihaz_zamani_ms: int | None = Field(default=None, ge=0)
+    cihaz_zamani_ms: int | None = Field(default=None, ge=0, le=9223372036854775807)
     olcum_zamani: datetime | None = None
 
     @model_validator(mode="after")
@@ -188,6 +189,7 @@ class OlcumOut(BaseModel):
     sensor_adi: str
     olcum_buyuklugu: str
     birim: str
+    oturum_id: str
     sira_no: int
     ham_deger: float | None
     deger: float | None
@@ -195,6 +197,27 @@ class OlcumOut(BaseModel):
     durum_metni: str
     cihaz_zamani_ms: int | None
     olcum_zamani: datetime
+
+
+class OlcumEvent(OlcumIngest):
+    type: Literal["reading"]
+    olcum_id: int = Field(gt=0)
+    sensor_id: int = Field(gt=0)
+    sensor_adi: str
+    olcum_buyuklugu: str
+    birim: str
+
+
+class AlarmEvent(BaseModel):
+    type: Literal["alarm"]
+    alarm_id: int = Field(gt=0)
+    sensor_id: int = Field(gt=0)
+    sensor_adi: str
+    cihaz_kodu: str
+    seviye: Literal["bilgi", "uyari", "kritik"]
+    mesaj: str
+    durum: Literal["acik", "onaylandi", "cozuldu"]
+    tetiklenme_zamani: datetime
 
 
 class OlcumListResponse(BaseModel):

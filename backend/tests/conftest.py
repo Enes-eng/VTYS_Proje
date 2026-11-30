@@ -48,6 +48,8 @@ def client():
     live_manager.history_by_sensor.clear()
     live_manager.last_message_at = None
     live_manager.connections.clear()
+    live_manager.recent_events.clear()
+    live_manager.recent_event_order.clear()
 
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as c:

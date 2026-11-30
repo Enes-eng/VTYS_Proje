@@ -1,5 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
+from uuid import uuid4
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -142,7 +143,11 @@ class Kalibrasyon(Base):
 class Olcum(Base):
     __tablename__ = "olcum"
     __table_args__ = (
-        UniqueConstraint("sensor_id", "sira_no", name="uq_olcum_sensor_sira"),
+        UniqueConstraint("sensor_id", "oturum_id", "sira_no", name="uq_olcum_sensor_sira"),
+        CheckConstraint("sira_no >= 0", name="chk_olcum_sira"),
+        CheckConstraint("cihaz_zamani_ms IS NULL OR cihaz_zamani_ms >= 0", name="chk_olcum_cihaz_zamani"),
+        CheckConstraint("deger IS NULL OR deger BETWEEN -99999999.9999 AND 99999999.9999", name="chk_olcum_sonlu_deger"),
+        CheckConstraint("ham_deger IS NULL OR ham_deger BETWEEN -99999999.9999 AND 99999999.9999", name="chk_olcum_sonlu_ham"),
         CheckConstraint("durum IN ('OK', 'TIMEOUT', 'HATALI')", name="chk_olcum_durum"),
         CheckConstraint(
             "(durum = 'OK' AND deger IS NOT NULL) OR (durum IN ('TIMEOUT', 'HATALI') AND deger IS NULL)",
@@ -155,6 +160,7 @@ class Olcum(Base):
 
     olcum_id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
     sensor_id: Mapped[int] = mapped_column(ForeignKey("sensor.sensor_id", ondelete="CASCADE"), nullable=False)
+    oturum_id: Mapped[str] = mapped_column(String(36), nullable=False, default="manuel", server_default="manuel")
     sira_no: Mapped[int] = mapped_column(BigInteger, nullable=False)
     ham_deger: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     deger: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
@@ -194,6 +200,7 @@ class EsikKurali(Base):
 class Alarm(Base):
     __tablename__ = "alarm"
     __table_args__ = (
+        UniqueConstraint("olcum_id", "kural_id", name="uq_alarm_olcum_kural"),
         CheckConstraint("seviye IN ('bilgi', 'uyari', 'kritik')", name="chk_alarm_seviye"),
         CheckConstraint("durum IN ('acik', 'onaylandi', 'cozuldu')", name="chk_alarm_durum"),
         Index("idx_alarm_durum_zaman", "durum", "tetiklenme_zamani"),
@@ -226,6 +233,7 @@ class KarantinaKaydi(Base):
     )
 
     karantina_id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    mesaj_kimligi: Mapped[str | None] = mapped_column(String(64), unique=True)
     ham_veri: Mapped[str] = mapped_column(Text, nullable=False)
     hata_nedeni: Mapped[str] = mapped_column(Text, nullable=False)
     kaynak_kuyruk: Mapped[str] = mapped_column(String(60), nullable=False, default="karantina")
@@ -235,3 +243,16 @@ class KarantinaKaydi(Base):
     )
     islem_zamani: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     isleyen_id: Mapped[int | None] = mapped_column(ForeignKey("kullanici.kullanici_id", ondelete="SET NULL"))
+
+
+class GidenMesaj(Base):
+    """İş verisiyle aynı transaction'da saklanan, RabbitMQ'ya gönderilecek olay (outbox)."""
+
+    __tablename__ = "giden_mesaj"
+    __table_args__ = (Index("idx_giden_mesaj_bekleyen", "yayin_zamani", "olusturulma_zamani"),)
+
+    mesaj_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    routing_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    govde: Mapped[str] = mapped_column(Text, nullable=False)
+    olusturulma_zamani: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    yayin_zamani: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
