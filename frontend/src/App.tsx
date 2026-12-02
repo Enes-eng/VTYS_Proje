@@ -6,14 +6,14 @@ import { LivePanelPage } from "./pages/LivePanelPage";
 import { ManagementPage } from "./pages/ManagementPage";
 import { MeasurementsPage } from "./pages/MeasurementsPage";
 import { ReportsPage } from "./pages/ReportsPage";
-import type { HealthStatus, Kullanici, LiveReading, Sensor } from "./types";
+import type { EsikKurali, HealthStatus, Kullanici, LiveReading, Sensor } from "./types";
 
 type PageTab = "live" | "measurements" | "alarms" | "management" | "reports";
 
 const PAGE_META: Record<PageTab, { title: string; subtitle: string }> = {
   live: {
     title: "Canlı Sensör Paneli",
-    subtitle: "Gerçek zamanlı sensör değerleri, durum takibi ve anlık zaman serisi grafiği",
+    subtitle: "Gerçek zamanlı sensör değerleri, eşik sınırları ve anlık zaman serisi grafiği",
   },
   measurements: {
     title: "Ölçüm Geçmişi ve Sorgulama",
@@ -38,6 +38,7 @@ export function App() {
   const [users, setUsers] = useState<Kullanici[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<number>(1);
   const [sensors, setSensors] = useState<Sensor[]>([]);
+  const [rules, setRules] = useState<EsikKurali[]>([]);
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [openAlarmsCount, setOpenAlarmsCount] = useState<number>(0);
 
@@ -48,24 +49,74 @@ export function App() {
 
   const loadBootstrap = useCallback(async () => {
     try {
-      const [h, uList, sList, alarms] = await Promise.all([
-        api.getHealth().catch(() => null),
+      const [h, uList, sList, rList, alarms, recentMeasurements] = await Promise.all([
+        api.getHealth(),
         api.getUsers(),
         api.getSensors(),
+        api.getRules(),
         api.getAlarms("acik"),
+        api.getMeasurements({ limit: 160 }),
       ]);
-      if (h) setHealth(h);
+      setHealth(h);
       setUsers(uList);
       setSensors(sList);
+      setRules(rList);
       setOpenAlarmsCount(alarms.length);
       setGlobalDbError(null);
+
+      // Veritabanındaki geçmiş kayıtlarla grafik ve kartları doldur (en eski -> en yeni)
+      if (recentMeasurements.kayitlar.length > 0) {
+        const dbLatest: Record<string, LiveReading> = {};
+        const dbHistory: Record<string, LiveReading[]> = {};
+        const chronological = [...recentMeasurements.kayitlar].reverse();
+
+        for (const m of chronological) {
+          const key = `${m.cihaz_kodu}:${m.sensor_kodu}`;
+          const lr: LiveReading = {
+            key,
+            sensor_id: m.sensor_id,
+            cihaz_kodu: m.cihaz_kodu,
+            sensor_kodu: m.sensor_kodu,
+            sensor_adi: m.sensor_adi,
+            olcum_buyuklugu: m.olcum_buyuklugu,
+            birim: m.birim,
+            sira_no: m.sira_no,
+            deger: m.deger,
+            durum: m.durum,
+            durum_metni: m.durum_metni,
+            olcum_zamani: m.olcum_zamani,
+            ulasma_zamani: m.olcum_zamani,
+          };
+          dbLatest[key] = lr;
+          if (!dbHistory[key]) dbHistory[key] = [];
+          dbHistory[key].push(lr);
+        }
+        Object.keys(dbHistory).forEach((k) => {
+          dbHistory[k] = dbHistory[k].slice(-60);
+        });
+
+        setLatestByKey((prev) => ({ ...dbLatest, ...prev }));
+        setHistoryByKey((prev) => {
+          const merged: Record<string, LiveReading[]> = { ...dbHistory };
+          for (const [k, v] of Object.entries(prev)) {
+            if (v.length > (merged[k]?.length || 0)) {
+              merged[k] = v;
+            }
+          }
+          return merged;
+        });
+      }
+
       if (uList.length > 0 && !uList.some((u) => u.kullanici_id === selectedUserId)) {
         setSelectedUserId(uList[0].kullanici_id);
         setActiveUserId(uList[0].kullanici_id);
       }
     } catch (err) {
+      setHealth(null);
       if (err instanceof ApiError && err.isDbUnavailable) {
-        setGlobalDbError("Veritabanına erişilemiyor");
+        setGlobalDbError("Veritabanına veya Backend API'ye (127.0.0.1:8000) erişilemiyor");
+      } else {
+        setGlobalDbError("Backend API sunucusuna bağlanılamadı");
       }
     }
   }, [selectedUserId]);
@@ -77,10 +128,21 @@ export function App() {
   useEffect(() => {
     loadBootstrap();
     const timer = window.setInterval(() => {
-      api.getHealth().then(setHealth).catch(() => {});
-    }, 10000);
+      api
+        .getHealth()
+        .then((h) => {
+          setHealth(h);
+          if (h.database_connected && sensors.length === 0) {
+            loadBootstrap();
+          }
+        })
+        .catch(() => {
+          setHealth(null);
+          setGlobalDbError("Veritabanına veya Backend API'ye (127.0.0.1:8000) erişilemiyor");
+        });
+    }, 5000);
     return () => window.clearInterval(timer);
-  }, [loadBootstrap]);
+  }, [loadBootstrap, sensors.length]);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -108,8 +170,12 @@ export function App() {
             for (const r of msg.latest || []) {
               latestMap[r.key] = r;
             }
-            setLatestByKey(latestMap);
-            setHistoryByKey(msg.history || {});
+            if (Object.keys(latestMap).length > 0) {
+              setLatestByKey((prev) => ({ ...prev, ...latestMap }));
+            }
+            if (msg.history && Object.keys(msg.history).length > 0) {
+              setHistoryByKey((prev) => ({ ...prev, ...msg.history }));
+            }
           } else if (msg.type === "reading" && msg.reading) {
             const r: LiveReading = msg.reading;
             setLatestByKey((prev) => ({ ...prev, [r.key]: r }));
@@ -138,7 +204,7 @@ export function App() {
   const currentUser = users.find((u) => u.kullanici_id === selectedUserId);
   const canAdmin = currentUser?.rol_adi === "admin";
   const canOperate = currentUser?.rol_adi === "admin" || currentUser?.rol_adi === "operator";
-  const dbUnavailable = Boolean(globalDbError) || health?.database_connected === false;
+  const dbUnavailable = Boolean(globalDbError) || health === null || health.database_connected === false;
 
   return (
     <div className="layout-shell">
@@ -244,9 +310,22 @@ export function App() {
         </header>
 
         <main className="main-content">
+          {dbUnavailable && (
+            <div className="alert-banner error">
+              <span>
+                <strong>Bağlantı yok:</strong>{" "}
+                {globalDbError || "Veritabanına veya Backend API (127.0.0.1:8000) sunucusuna erişilemiyor."}
+              </span>
+              <button className="btn btn-sm" onClick={loadBootstrap}>
+                Yeniden Dene
+              </button>
+            </div>
+          )}
+
           {tab === "live" && (
             <LivePanelPage
               sensors={sensors}
+              rules={rules}
               latestByKey={latestByKey}
               historyByKey={historyByKey}
               canOperate={canOperate}

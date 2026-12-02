@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   Droplets,
+  Pause,
   Play,
   Radio,
   Ruler,
@@ -13,10 +14,11 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { LiveChart } from "../components/LiveChart";
-import type { LiveReading, Sensor } from "../types";
+import type { EsikKurali, LiveReading, Sensor } from "../types";
 
 interface LivePanelPageProps {
   sensors: Sensor[];
+  rules: EsikKurali[];
   latestByKey: Record<string, LiveReading>;
   historyByKey: Record<string, LiveReading[]>;
   canOperate: boolean;
@@ -36,6 +38,7 @@ function sensorIcon(tipi: Sensor["sensor_tipi"]) {
 
 export function LivePanelPage({
   sensors,
+  rules,
   latestByKey,
   historyByKey,
   canOperate,
@@ -43,10 +46,20 @@ export function LivePanelPage({
 }: LivePanelPageProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [selectedKey, setSelectedKey] = useState<string>("");
+  const [compareKey, setCompareKey] = useState<string>("");
   const [drawerOpen, setDrawerOpen] = useState(false);
 
+  // Otomatik sürekli akış simülatörü durumu
+  const [autoStream, setAutoStream] = useState<boolean>(false);
+  const simStateRef = useRef<Record<string, number>>({
+    SONAR01: 24.5,
+    DHT11_TEMP: 24.0,
+    DHT11_HUM: 52.0,
+    LDR01: 540,
+  });
+
   const [selectedSensorId, setSelectedSensorId] = useState<string>("");
-  const [siraNo, setSiraNo] = useState<string>(() => String(Math.floor(Date.now() / 1000) % 100000));
+  const [siraNo, setSiraNo] = useState<string>(() => String(Date.now()));
   const [deger, setDeger] = useState<string>("24.6");
   const [durum, setDurum] = useState<"OK" | "TIMEOUT">("OK");
   const [rawLine, setRawLine] = useState<string>("ARD01,SONAR01,99001,12500,24.6,OK");
@@ -68,12 +81,101 @@ export function LivePanelPage({
     }
   }, [sensors, selectedKey, selectedSensorId]);
 
+  const sendSimulatedTick = useCallback(async () => {
+    if (sensors.length === 0) return;
+    const baseSira = Date.now();
+    for (let i = 0; i < sensors.length; i++) {
+      const s = sensors[i];
+      const code = s.sensor_kodu;
+
+      // HC-SR04 için ara sıra (~%12) gerçekçi TIMEOUT üret
+      if (code === "SONAR01" && Math.random() < 0.12) {
+        await api.ingestMeasurement({
+          cihaz_kodu: s.cihaz_kodu || "ARD01",
+          sensor_kodu: code,
+          sira_no: baseSira + i,
+          deger: null,
+          durum: "TIMEOUT",
+          cihaz_zamani_ms: baseSira % 1000000,
+        });
+        continue;
+      }
+
+      const prev = simStateRef.current[code] ?? 25;
+      let nextVal = prev;
+      if (code === "SONAR01") {
+        // Bazen < 15 cm eşiğinin altına insin ki canlı alarm da gözüksün
+        nextVal = Math.random() < 0.15 ? 11 + Math.random() * 3.5 : Math.max(8, Math.min(80, prev + (Math.random() - 0.5) * 8));
+        nextVal = Number(nextVal.toFixed(1));
+      } else if (code === "DHT11_TEMP") {
+        nextVal = Math.max(18, Math.min(36, prev + (Math.random() - 0.48) * 1.8));
+        nextVal = Number(nextVal.toFixed(1));
+      } else if (code === "DHT11_HUM") {
+        nextVal = Math.max(30, Math.min(85, prev + (Math.random() - 0.5) * 4));
+        nextVal = Number(nextVal.toFixed(1));
+      } else if (code === "LDR01") {
+        nextVal = Math.round(Math.max(80, Math.min(950, prev + (Math.random() - 0.5) * 120)));
+      } else {
+        nextVal = Number((prev + (Math.random() - 0.5) * 4).toFixed(1));
+      }
+      simStateRef.current[code] = nextVal;
+
+      await api.ingestMeasurement({
+        cihaz_kodu: s.cihaz_kodu || "ARD01",
+        sensor_kodu: code,
+        sira_no: baseSira + i,
+        deger: nextVal,
+        durum: "OK",
+        cihaz_zamani_ms: baseSira % 1000000,
+      });
+    }
+  }, [sensors]);
+
+  // Otomatik Akış Döngüsü (2 saniyede bir)
+  useEffect(() => {
+    if (!autoStream || !canOperate) return;
+    let active = true;
+
+    const runTick = async () => {
+      if (!active) return;
+      try {
+        await sendSimulatedTick();
+      } catch (err) {
+        if (active) {
+          setAutoStream(false);
+          setFeedback({
+            type: "err",
+            text: err instanceof ApiError ? err.message : "Otomatik akış durduruldu.",
+          });
+        }
+      }
+    };
+
+    runTick();
+    const id = window.setInterval(runTick, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [autoStream, canOperate, sendSimulatedTick]);
+
   const activeSensor = useMemo(
     () => sensors.find((s) => `${s.cihaz_kodu || "ARD01"}:${s.sensor_kodu}` === selectedKey) || sensors[0],
     [sensors, selectedKey],
   );
 
+  const compareSensor = useMemo(
+    () => sensors.find((s) => `${s.cihaz_kodu || "ARD01"}:${s.sensor_kodu}` === compareKey),
+    [sensors, compareKey],
+  );
+
+  const activeSensorRules = useMemo(
+    () => (activeSensor ? rules.filter((r) => r.sensor_id === activeSensor.sensor_id) : []),
+    [rules, activeSensor],
+  );
+
   const chartPoints = selectedKey ? historyByKey[selectedKey] || [] : [];
+  const comparePoints = compareKey && compareKey !== selectedKey ? historyByKey[compareKey] || [] : [];
 
   const handleManualIngest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,26 +207,8 @@ export function LivePanelPage({
   const handleQuickDemoBurst = async () => {
     setSubmitting(true);
     setFeedback(null);
-    const baseSira = Math.floor(Date.now() / 100) % 1000000;
-    const sampleMap: Record<string, number> = {
-      SONAR01: Number((18 + Math.random() * 25).toFixed(1)),
-      DHT11_TEMP: Number((22 + Math.random() * 6).toFixed(1)),
-      DHT11_HUM: Number((45 + Math.random() * 15).toFixed(1)),
-      LDR01: Math.round(350 + Math.random() * 400),
-    };
     try {
-      for (let i = 0; i < sensors.length; i++) {
-        const s = sensors[i];
-        await api.ingestMeasurement({
-          cihaz_kodu: s.cihaz_kodu || "ARD01",
-          sensor_kodu: s.sensor_kodu,
-          sira_no: baseSira + i,
-          deger: sampleMap[s.sensor_kodu] ?? 20,
-          durum: "OK",
-          cihaz_zamani_ms: Date.now() % 1000000,
-        });
-      }
-      setSiraNo(String(baseSira + sensors.length + 1));
+      await sendSimulatedTick();
       setFeedback({ type: "ok", text: "Tüm sensörler için örnek canlı ölçüm paketi gönderildi." });
       onDataMutated();
     } catch (err) {
@@ -174,18 +258,28 @@ export function LivePanelPage({
         <span className="sensor-meta">
           Grafiği değiştirmek için bir sensör kartına tıklayın · {sensors.length} aktif kanal
         </span>
-        <div style={{ display: "flex", gap: "0.55rem" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.55rem" }}>
+          <button
+            className={`btn ${autoStream ? "btn-danger" : "btn-success"}`}
+            onClick={() => setAutoStream((v) => !v)}
+            disabled={!canOperate || sensors.length === 0}
+          >
+            {autoStream ? <Pause size={14} /> : <Play size={14} />}
+            {autoStream ? "Otomatik Akışı Durdur" : "Otomatik Akış Başlat (2 sn)"}
+          </button>
+
           <button
             className="btn"
             onClick={handleQuickDemoBurst}
-            disabled={!canOperate || submitting || sensors.length === 0}
+            disabled={!canOperate || submitting || sensors.length === 0 || autoStream}
           >
-            <Play size={14} />
-            Örnek Veri Gönder
+            <Send size={14} />
+            Tek Paket Gönder
           </button>
+
           <button className="btn btn-primary" onClick={() => setDrawerOpen(true)}>
             <Radio size={15} />
-            Manuel Giriş / Simülatör
+            Manuel Giriş
           </button>
         </div>
       </div>
@@ -254,29 +348,55 @@ export function LivePanelPage({
         })}
       </div>
 
-      {/* Canlı Grafik Paneli */}
+      {/* Gelişmiş Canlı Grafik Paneli (Eşik Çizgisi + Kıyaslama) */}
       <div className="panel">
         <div className="panel-header">
           <h2 className="panel-title">
             <Activity size={18} color="#2563eb" />
             Canlı Zaman Serisi · {activeSensor?.sensor_adi || "Sensör"}
+            {autoStream && <span className="badge badge-ok">Otomatik Akış Aktif</span>}
           </h2>
-          <select className="select" value={selectedKey} onChange={(e) => setSelectedKey(e.target.value)}>
-            {sensors.map((s) => {
-              const k = `${s.cihaz_kodu || "ARD01"}:${s.sensor_kodu}`;
-              return (
-                <option key={s.sensor_id} value={k}>
-                  {s.sensor_adi} ({s.olcum_buyuklugu})
-                </option>
-              );
-            })}
-          </select>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
+            <select className="select" value={selectedKey} onChange={(e) => setSelectedKey(e.target.value)}>
+              {sensors.map((s) => {
+                const k = `${s.cihaz_kodu || "ARD01"}:${s.sensor_kodu}`;
+                return (
+                  <option key={s.sensor_id} value={k}>
+                    {s.sensor_adi} ({s.olcum_buyuklugu})
+                  </option>
+                );
+              })}
+            </select>
+
+            <select
+              className="select"
+              aria-label="Karşılaştırılacak 2. Sensör"
+              value={compareKey}
+              onChange={(e) => setCompareKey(e.target.value)}
+            >
+              <option value="">Kıyaslama Yok (Tek Sensör)</option>
+              {sensors
+                .filter((s) => `${s.cihaz_kodu || "ARD01"}:${s.sensor_kodu}` !== selectedKey)
+                .map((s) => {
+                  const k = `${s.cihaz_kodu || "ARD01"}:${s.sensor_kodu}`;
+                  return (
+                    <option key={s.sensor_id} value={k}>
+                      Kıyasla: {s.sensor_adi} ({s.birim})
+                    </option>
+                  );
+                })}
+            </select>
+          </div>
         </div>
 
         <LiveChart
           points={chartPoints}
           sensorLabel={activeSensor?.sensor_adi || "Sensör"}
           unit={activeSensor?.birim || ""}
+          rules={activeSensorRules}
+          comparePoints={comparePoints}
+          compareLabel={compareSensor?.sensor_adi}
+          compareUnit={compareSensor?.birim}
         />
       </div>
 

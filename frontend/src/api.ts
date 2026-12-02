@@ -50,16 +50,23 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   if (!response.ok) {
     let detail = `İstek hatası (${response.status})`;
+    let hasJsonDetail = false;
     try {
       const data = await response.json();
       if (data?.detail) {
+        hasJsonDetail = true;
         detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
       }
     } catch {
       // JSON parse hatası yoksayılır
     }
-    const isDb = response.status === 503 || detail.toLowerCase().includes("veritabanına erişilemiyor");
-    throw new ApiError(isDb ? "Veritabanına erişilemiyor" : detail, response.status, isDb);
+    const isProxyOrDbDown =
+      response.status === 503 ||
+      response.status === 502 ||
+      response.status === 504 ||
+      (!hasJsonDetail && response.status >= 500) ||
+      detail.toLowerCase().includes("veritabanına erişilemiyor");
+    throw new ApiError(isProxyOrDbDown ? "Veritabanına erişilemiyor" : detail, response.status, isProxyOrDbDown);
   }
 
   if (response.status === 204) {
