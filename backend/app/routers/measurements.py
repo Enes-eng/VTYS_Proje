@@ -24,6 +24,7 @@ def _serialize_measurement(o: Olcum) -> OlcumOut:
         sensor_adi=o.sensor.sensor_adi,
         olcum_buyuklugu=o.sensor.olcum_buyuklugu,
         birim=o.sensor.birim,
+        oturum_id=o.oturum_id,
         sira_no=o.sira_no,
         ham_deger=float(o.ham_deger) if o.ham_deger is not None else None,
         deger=float(o.deger) if o.deger is not None else None,
@@ -163,6 +164,8 @@ async def ingest_single_measurement(
 
     await live_manager.publish_reading(
         {
+            "olcum_id": olcum.olcum_id,
+            "oturum_id": olcum.oturum_id,
             "sensor_id": sensor.sensor_id,
             "cihaz_kodu": cihaz.cihaz_kodu,
             "sensor_kodu": sensor.sensor_kodu,
@@ -233,6 +236,8 @@ async def ingest_raw_csv(
 
     await live_manager.publish_reading(
         {
+            "olcum_id": olcum.olcum_id,
+            "oturum_id": olcum.oturum_id,
             "sensor_id": sensor.sensor_id,
             "cihaz_kodu": cihaz.cihaz_kodu,
             "sensor_kodu": sensor.sensor_kodu,

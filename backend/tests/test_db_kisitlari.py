@@ -25,13 +25,8 @@ _VAKA = re.compile(
     re.DOTALL,
 )
 
-# Bilinen açıklar: strict=False -> kapatıldığında test XPASS olur ve xfail işareti kaldırılabilir.
-BILINEN_ACIK = {
-    "deger = NaN (PostgreSQL NUMERIC NaN kabul eder)": (
-        "db/01_schema.sql 'olcum' tablosunda NaN'ı engelleyen CHECK yok; uygulama katmanı "
-        "(OlcumIngest allow_inf_nan=False) koruyor. Öneri: CHECK (deger IS NULL OR deger <> 'NaN')."
-    ),
-}
+pytestmark = pytest.mark.integration
+BILINEN_ACIK = {}
 
 
 def vakalari_oku():
@@ -125,7 +120,7 @@ def test_eszamanli_yazicilar_mukerrer_olusturmaz_on_conflict(pg_engine):
                 with pg_engine.begin() as c:
                     c.execute(
                         text("INSERT INTO olcum (sensor_id, sira_no, ham_deger, deger, durum) "
-                             "VALUES (:s, :n, 20, 20, 'OK') ON CONFLICT (sensor_id, sira_no) DO NOTHING"),
+                             "VALUES (:s, :n, 20, 20, 'OK') ON CONFLICT (sensor_id, oturum_id, sira_no) DO NOTHING"),
                         {"s": sonar, "n": rng.randint(alt, ust)},
                     )
             except Exception as exc:  # noqa: BLE001

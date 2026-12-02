@@ -1,9 +1,10 @@
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from .models import Alarm, Cihaz, EsikKurali, Kalibrasyon, Kullanici, Olcum, Sensor
+from .messaging import ALARM_KEY, READING_KEY, alarm_event, enqueue, reading_event
 from .schemas import OlcumIngest
 
 
@@ -47,8 +48,10 @@ def rule_matches(rule: EsikKurali, value: Decimal) -> bool:
     return False
 
 
-def ingest_measurement(db: Session, payload: OlcumIngest) -> tuple[Olcum, list[Alarm], Sensor, Cihaz]:
-    """Ölçümü veritabanına yazar, cihazı günceller ve eşik kurallarını değerlendirir."""
+def ingest_measurement(
+    db: Session, payload: OlcumIngest, *, commit: bool = True, evaluate_rules: bool = True,
+) -> tuple[Olcum, list[Alarm], Sensor, Cihaz]:
+    """Ölçümü hazırlar. commit=False, çağıranın tüm işi tek transaction'da bitirmesini sağlar."""
     sensor = db.execute(
         select(Sensor)
         .join(Cihaz, Sensor.cihaz_id == Cihaz.cihaz_id)
@@ -60,10 +63,17 @@ def ingest_measurement(db: Session, payload: OlcumIngest) -> tuple[Olcum, list[A
         raise ValueError(f"Cihaz/sensör bulunamadı: {payload.cihaz_kodu}/{payload.sensor_kodu}")
 
     now = payload.olcum_zamani or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
     if payload.durum == "OK":
         assert payload.deger is not None
         ham_dec = Decimal(str(payload.deger)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
-        calibrated_dec = apply_active_calibration(db, sensor.sensor_id, payload.deger)
+        try:
+            calibrated_dec = apply_active_calibration(db, sensor.sensor_id, payload.deger)
+        except InvalidOperation as exc:
+            raise ValueError("Kalibre edilmiş ölçüm sayısal sınırları aşıyor.") from exc
+        if not calibrated_dec.is_finite() or abs(calibrated_dec) > Decimal("99999999.9999"):
+            raise ValueError("Kalibre edilmiş ölçüm NUMERIC(12,4) sınırları dışında.")
         # Fiziksel geçerlilik aralığı kontrolü
         if (
             (sensor.min_gecerli_deger is not None and calibrated_dec < sensor.min_gecerli_deger)
@@ -78,6 +88,7 @@ def ingest_measurement(db: Session, payload: OlcumIngest) -> tuple[Olcum, list[A
 
     olcum = Olcum(
         sensor_id=sensor.sensor_id,
+        oturum_id=payload.oturum_id,
         sira_no=payload.sira_no,
         ham_deger=ham_dec,
         deger=calibrated_dec,
@@ -89,33 +100,43 @@ def ingest_measurement(db: Session, payload: OlcumIngest) -> tuple[Olcum, list[A
     sensor.cihaz.son_gorulme = now
     db.flush()
 
-    created_alarms: list[Alarm] = []
-    if olcum.durum == "OK" and calibrated_dec is not None:
-        rules = db.execute(
-            select(EsikKurali).where(EsikKurali.sensor_id == sensor.sensor_id, EsikKurali.aktif.is_(True))
-        ).scalars().all()
-        for rule in rules:
-            if rule_matches(rule, calibrated_dec):
-                alarm = Alarm(
-                    sensor_id=sensor.sensor_id,
-                    kural_id=rule.kural_id,
-                    olcum_id=olcum.olcum_id,
-                    seviye=rule.seviye,
-                    mesaj=f"{sensor.sensor_adi} ({rule.kural_adi}): {float(calibrated_dec):.2f} {sensor.birim}",
-                    tetiklenen_deger=calibrated_dec,
-                    durum="acik",
-                    tetiklenme_zamani=now,
-                )
-                db.add(alarm)
-                created_alarms.append(alarm)
-        db.flush()
-
-    db.commit()
-    db.refresh(olcum)
+    created_alarms = evaluate_measurement_rules(db, olcum, sensor) if evaluate_rules else []
+    enqueue(db, READING_KEY, reading_event(olcum, sensor))
     for alarm in created_alarms:
-        db.refresh(alarm)
-
+        enqueue(db, ALARM_KEY, alarm_event(alarm, sensor))
+    if commit:
+        db.commit()
+        db.refresh(olcum)
+        for alarm in created_alarms:
+            db.refresh(alarm)
     return olcum, created_alarms, sensor, sensor.cihaz
+
+
+def evaluate_measurement_rules(db: Session, olcum: Olcum, sensor: Sensor) -> list[Alarm]:
+    """Başarılı ölçüme eşik uygular; tekrar teslimde aynı ölçüm/kural için alarm üretmez.
+
+    RabbitMQ alarm tüketicisi ölçüm satırını kilitleyerek çağırır; UNIQUE kısıtı da son korumadır.
+    """
+    if olcum.durum != "OK" or olcum.deger is None:
+        return []
+    existing = set(db.execute(select(Alarm.kural_id).where(Alarm.olcum_id == olcum.olcum_id)).scalars())
+    rules = db.execute(select(EsikKurali).where(
+        EsikKurali.sensor_id == sensor.sensor_id, EsikKurali.aktif.is_(True),
+    )).scalars().all()
+    created = []
+    for rule in rules:
+        if rule.kural_id in existing or not rule_matches(rule, olcum.deger):
+            continue
+        alarm = Alarm(
+            sensor_id=sensor.sensor_id, kural_id=rule.kural_id, olcum_id=olcum.olcum_id,
+            seviye=rule.seviye,
+            mesaj=f"{sensor.sensor_adi} ({rule.kural_adi}): {float(olcum.deger):.2f} {sensor.birim}",
+            tetiklenen_deger=olcum.deger, durum="acik", tetiklenme_zamani=olcum.olcum_zamani,
+        )
+        db.add(alarm)
+        created.append(alarm)
+    db.flush()
+    return created
 
 
 def acknowledge_alarm(

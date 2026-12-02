@@ -1,6 +1,10 @@
 from contextlib import asynccontextmanager
+import math
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from .config import settings
 from .live import live_manager
@@ -22,6 +26,15 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(_, exc: RequestValidationError):
+    # NaN/Infinity reddedilse bile hata içindeki "input" sayısı JSON yanıtını bozamaz.
+    detail = jsonable_encoder(exc.errors(), custom_encoder={
+        float: lambda value: value if math.isfinite(value) else str(value),
+    })
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 app.add_middleware(
     CORSMiddleware,

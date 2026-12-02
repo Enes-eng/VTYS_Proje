@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from ..auth_deps import require_roles
 from ..database import get_db
 from ..models import KarantinaKaydi, Kullanici
-from ..schemas import KarantinaCreate, KarantinaOut, KarantinaReprocessRequest
+from ..schemas import KarantinaCreate, KarantinaOut, KarantinaReprocessRequest, OlcumIngest
 from ..services import ingest_measurement, parse_csv_line_to_ingest
 
 router = APIRouter(prefix="/api/quarantine", tags=["Karantina Yönetimi"])
@@ -55,8 +55,9 @@ def reprocess_quarantine(
 
     raw_line = payload.duzeltilmis_veri or item.ham_veri
     try:
-        parsed = parse_csv_line_to_ingest(raw_line)
-        ingest_measurement(db, parsed)
+        parsed = (OlcumIngest.model_validate_json(raw_line) if raw_line.lstrip().startswith("{")
+                  else parse_csv_line_to_ingest(raw_line))
+        ingest_measurement(db, parsed, commit=False)
         item.ham_veri = raw_line
         item.durum = "yeniden_islendi"
         item.islem_zamani = datetime.now(timezone.utc)

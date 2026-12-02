@@ -6,11 +6,15 @@ doğrulayan, saklayan ve izleyen sistem. Puanın ağırlığı donanımda değil
 ilişkisel şema, kısıtlar, mesaj kuyruğu güvenilirliği, sorgular ve testler.
 
 ```
-Arduino ─► seri port ─► Python publisher ─► RabbitMQ (topic exchange: sensor.topic)
-                                              ├─► veritabanı yazıcı ─► PostgreSQL ─► FastAPI ─► React arayüz
-                                              ├─► alarm kontrol
-                                              ├─► canlı panel ───────────────────► WebSocket ─► React arayüz
-                                              └─► karantina kuyruğu (bozuk veri / dead-letter)
+Arduino → seri port → publisher → RabbitMQ (sensor.#) → veritabanı yazıcı
+                                                           ↓
+                                                   PostgreSQL + outbox
+                                                           ↓
+                                                RabbitMQ (islenmis.#)
+                                                  ├→ alarm kontrol
+                                                  └→ canlı panel → WebSocket → React
+
+Bozuk veri → karantina kuyruğu → karantina kaydedici → PostgreSQL
 ```
 
 ## İçindekiler
@@ -52,7 +56,20 @@ docker compose exec postgres psql -U sensor_user -d sensor_db -c "SELECT sensor_
 ```
 Beklenen: `SONAR01`, `DHT11_TEMP`, `DHT11_HUM`, `LDR01` (4 satır).
 
-### 2.2 Backend (FastAPI)
+### 2.2 Tüketiciler (Görev 2)
+
+```bash
+docker compose --profile workers up -d --build
+docker compose logs -f workers
+```
+
+Veritabanı yazıcı, alarm kontrolü, karantina kaydedici ve outbox yayıncısı başlar.
+Mevcut PostgreSQL şeması veri silmeden yükseltilir. Elle çalıştırmak için backend ortamında
+`python -m app.migrate` ardından `python -m app.workers` kullanılır.
+ER diyagramı: [Veritabanı ilişkileri](db/ER_DIYAGRAMI.md).
+Eski `.env` dosyasında canlı panel bağı `RABBITMQ_ROUTING_KEY=islenmis.#` olmalıdır.
+
+### 2.3 Backend (FastAPI)
 ```powershell
 cd backend
 python -m venv .venv
@@ -69,7 +86,7 @@ uvicorn app.main:app --reload --port 8000
 > `RABBITMQ_ENABLED=false` ayarlayıp `python -m app.seed_db` çalıştırın. Canlı akış yalnızca
 > `POST /api/measurements/ingest` ile beslenir.
 
-### 2.3 Frontend (React)
+### 2.4 Frontend (React)
 ```bash
 cd frontend
 npm install
@@ -78,10 +95,25 @@ npm run dev
 Tarayıcıdan <http://localhost:5173> adresine gidin. Arayüz sağ üstten kullanıcı rolü seçtirir
 (`admin`, `operator`, `izleyici`); yazma işlemleri bu role göre yetkilendirilir.
 
-### 2.4 Verinin sisteme girmesi
-Bu depodaki bileşenler: şema + tohum veri, FastAPI, React arayüzü, Docker Compose. Arduino kodu,
-Python publisher/simülatör ve RabbitMQ tüketicileri ilgili görev sahipleri tarafından eklenir; eklendiğinde
-çalıştırma komutları buraya yazılmalıdır. Bu sırada veri el ile şu şekilde verilebilir:
+### 2.5 Verinin sisteme girmesi
+**Arduino / simülatör → RabbitMQ → yazıcı → PostgreSQL → alarm ve canlı panel.**
+Önce bölüm 2.2'deki `workers` servisini başlatın; ham ölçümleri kalıcı olarak kaydeden tüketici budur.
+Canlı panel yalnızca kaydedilmiş ölçüm ve alarm olaylarını `islenmis.#` üzerinden alır.
+Publisher ayrıntıları: [`publisher/README.md`](publisher/README.md).
+```powershell
+cd publisher
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python publisher.py seri --port COM3          # Gerçek Arduino (Serial Monitor kapalı olmalı)
+python publisher.py sim                       # Arduino yoksa simülatör
+python publisher.py sim --senaryo kopma       # donmus | kopma | ani_sicrama
+python publisher.py dosya ..\ornek_veri\hatali_veri_testi.txt
+```
+
+Biçimi bozuk satırlar publisher tarafından, aralık dışı/tanımsız sensör gibi iş kuralı hataları
+ise yazıcı tarafından karantinaya yönlendirilir. `karantina` kuyruğunu destek tüketicisi DB'ye kaydeder.
+Veri el ile de verilebilir:
 ```bash
 curl -X POST http://localhost:8000/api/measurements/ingest-raw \
   -H "X-User-Id: 1" -H "Content-Type: application/json" \
@@ -98,14 +130,22 @@ Bozuk satır `422` döner ve karantina tablosuna düşer.
 | `db/SCHEMA_SOZLESMESI.md` | Ekipler arası tablo ve mesaj (JSON) sözleşmesi |
 | `docker-compose.yml` | PostgreSQL + RabbitMQ |
 | `backend/app/` | FastAPI uygulaması, canlı panel tüketicisi, WebSocket (`/ws/live`) |
+| `backend/app/workers.py`, `messaging.py` | Kalıcı kuyruklar, yazıcı/alarm/karantina tüketicileri ve transactional outbox |
+| `db/ER_DIYAGRAMI.md` | Veritabanı ilişkilerinin ER diyagramı |
 | `backend/tests/` | Testler (bkz. bölüm 4) |
 | `frontend/` | React + TypeScript + Vite arayüz |
+| `arduino/` | Arduino kodu (sonar + DHT11 + LDR); bağlantılar `docs/donanim/donanim.md` |
+| `publisher/` | Seri port / simülatör / log dosyası → RabbitMQ publisher (Görev 1) |
+| `ornek_veri/` | Gerçek Arduino logları ve hatalı veri test dosyası |
+| `docs/donanim/` | Bağlantı şeması, sensör fotoğrafları, karşılaşılan donanım sorunları |
 
 ## 4. Testler
 
 | Dosya | Ne doğrular | Docker gerekir mi? |
 |---|---|---|
 | `tests/test_api.py` | Tohum veri, ingest, alarm, roller, kalibrasyon, karantina, WebSocket | Hayır (geçici SQLite) |
+| `tests/test_workers.py` | Oturum ayrımı, tekrar teslim, alarm tekilliği, commit/ACK ve outbox hata senaryoları | Hayır |
+| `tests/test_pipeline_integration.py` | Gerçek RabbitMQ → yazıcı → PostgreSQL → alarm → canlı panel ve karantina akışı | **PostgreSQL + RabbitMQ** |
 | `tests/test_veri_kalitesi.py` | 9 geçerli + 3 TIMEOUT + 23 geçersiz ölçüm örneği, sınır değerleri, NaN/∞, boş sonuç ↔ erişim hatası, mükerrer teslim | Hayır |
 | `tests/test_db_kisitlari.py` | `tests/sql/kisit_kontrolleri.sql` içindeki 29 şema kısıtı vakası + 16 işçili eşzamanlı yazma ve alarm onayı | **PostgreSQL** (yoksa atlanır) |
 | `tests/test_yeniden_baslatma.py` | RabbitMQ yeniden başlatma/yeniden yaratma sonrası mesaj kaybı, ack edilmemiş mesajın yeniden teslimi, dead-letter | **RabbitMQ** (yoksa atlanır; yeniden başlatma testi `docker` ister) |
@@ -128,9 +168,8 @@ docker compose exec -T postgres psql -U sensor_user -d sensor_db < backend/tests
 # PowerShell ("<" yönlendirmesi yoktur)
 Get-Content backend\tests\sql\kisit_kontrolleri.sql -Raw | docker compose exec -T postgres psql -U sensor_user -d sensor_db
 ```
-Son tablo `GECTI/KALDI` sütunu ile bitiş özetini verir. Bilinen tek `KALDI`: PostgreSQL `NUMERIC`
-`NaN` değerini kabul eder; uygulama katmanı bunu engeller, şemaya `CHECK (deger IS NULL OR deger <> 'NaN')`
-eklenirse vaka da geçer (pytest'te `xfail` işaretlidir).
+Son tablo `GECTI/KALDI` sütunu ile bitiş özetini verir. Görev 2 şeması `NaN`
+değerini de DB kısıtıyla reddeder; eski veritabanı için önce `python -m app.migrate` çalıştırılmalıdır.
 
 ## 5. Sunum öncesi kontrol listesi
 - [ ] `docker compose ps` → postgres ve rabbitmq **healthy**

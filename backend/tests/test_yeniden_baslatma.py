@@ -184,7 +184,7 @@ def test_reddedilen_mesaj_dead_letter_kuyruguna_gider(kuyruk_adi):
     async def senaryo():
         c = await baglan()
         ch = await c.channel()
-        await kuyruk_ac(ch, dlq)
+        karantina = await kuyruk_ac(ch, dlq)
         q = await kuyruk_ac(
             ch, kuyruk_adi,
             **{"x-dead-letter-exchange": "", "x-dead-letter-routing-key": dlq},
@@ -195,16 +195,20 @@ def test_reddedilen_mesaj_dead_letter_kuyruguna_gider(kuyruk_adi):
         )
         m = await q.get(timeout=5)
         await m.nack(requeue=False)  # tüketici 'işlenemez' dedi -> yeniden kuyruğa girmez
-        await asyncio.sleep(0.5)
-        ana = await ch.declare_queue(kuyruk_adi, passive=True)
-        karantina = await ch.declare_queue(dlq, passive=True)
-        sonuc = (ana.declaration_result.message_count, karantina.declaration_result.message_count)
-        dm = await karantina.get(timeout=5)
+        # Dead-letter aktarımı asenkrondur; sabit bekleme ve kuyruk sayacı yerine teslimi gözle.
+        dm = None
+        for _ in range(100):
+            dm = await karantina.get(fail=False)
+            if dm is not None:
+                break
+            await asyncio.sleep(0.05)
+        assert dm is not None, "Reddedilen mesaj 5 saniye içinde karantinaya ulaşmadı."
         govde = dm.body
         await dm.ack()
+        assert await q.get(fail=False) is None
+        assert await karantina.get(fail=False) is None
         await c.close()
-        return sonuc, govde
+        return govde
 
-    (ana_sayi, dlq_sayi), govde = run(senaryo())
-    assert (ana_sayi, dlq_sayi) == (0, 1)
+    govde = run(senaryo())
     assert govde == b"ARD01,SONAR01,1,1000,BOZUK,OK"

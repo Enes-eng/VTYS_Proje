@@ -75,13 +75,18 @@ CREATE TABLE IF NOT EXISTS kalibrasyon (
 CREATE TABLE IF NOT EXISTS olcum (
     olcum_id           BIGSERIAL PRIMARY KEY,
     sensor_id          INTEGER NOT NULL REFERENCES sensor(sensor_id) ON DELETE CASCADE,
+    oturum_id          VARCHAR(36) NOT NULL DEFAULT 'manuel',
     sira_no            BIGINT NOT NULL,
     ham_deger          NUMERIC(12, 4),
     deger              NUMERIC(12, 4),
     durum              VARCHAR(20) NOT NULL CHECK (durum IN ('OK', 'TIMEOUT', 'HATALI')),
     cihaz_zamani_ms    BIGINT,
     olcum_zamani       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT uq_olcum_sensor_sira UNIQUE (sensor_id, sira_no),
+    CONSTRAINT uq_olcum_sensor_sira UNIQUE (sensor_id, oturum_id, sira_no),
+    CONSTRAINT chk_olcum_sira CHECK (sira_no >= 0),
+    CONSTRAINT chk_olcum_cihaz_zamani CHECK (cihaz_zamani_ms IS NULL OR cihaz_zamani_ms >= 0),
+    CONSTRAINT chk_olcum_sonlu_deger CHECK (deger IS NULL OR deger BETWEEN -99999999.9999 AND 99999999.9999),
+    CONSTRAINT chk_olcum_sonlu_ham CHECK (ham_deger IS NULL OR ham_deger BETWEEN -99999999.9999 AND 99999999.9999),
     CONSTRAINT chk_olcum_durum_deger CHECK (
         (durum = 'OK' AND deger IS NOT NULL)
         OR (durum IN ('TIMEOUT', 'HATALI') AND deger IS NULL)
@@ -116,11 +121,13 @@ CREATE TABLE IF NOT EXISTS alarm (
     tetiklenme_zamani  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     onaylayan_id       INTEGER REFERENCES kullanici(kullanici_id) ON DELETE SET NULL,
     onay_zamani        TIMESTAMPTZ,
-    onay_notu          TEXT
+    onay_notu          TEXT,
+    CONSTRAINT uq_alarm_olcum_kural UNIQUE (olcum_id, kural_id)
 );
 
 CREATE TABLE IF NOT EXISTS karantina_kaydi (
     karantina_id       BIGSERIAL PRIMARY KEY,
+    mesaj_kimligi      VARCHAR(64) UNIQUE,
     ham_veri           TEXT NOT NULL,
     hata_nedeni        TEXT NOT NULL,
     kaynak_kuyruk      VARCHAR(60) NOT NULL DEFAULT 'karantina',
@@ -140,3 +147,13 @@ CREATE INDEX IF NOT EXISTS idx_alarm_durum_zaman ON alarm (durum, tetiklenme_zam
 CREATE INDEX IF NOT EXISTS idx_alarm_sensor ON alarm (sensor_id, tetiklenme_zamani DESC);
 CREATE INDEX IF NOT EXISTS idx_kalibrasyon_sensor_aktif ON kalibrasyon (sensor_id, aktif);
 CREATE INDEX IF NOT EXISTS idx_karantina_durum ON karantina_kaydi (durum, olusturulma_zamani DESC);
+
+-- Transactional outbox: ölçüm/alarm ile aynı transaction'da kaydedilir.
+CREATE TABLE IF NOT EXISTS giden_mesaj (
+    mesaj_id           VARCHAR(36) PRIMARY KEY,
+    routing_key        VARCHAR(100) NOT NULL,
+    govde              TEXT NOT NULL,
+    olusturulma_zamani TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    yayin_zamani       TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_giden_mesaj_bekleyen ON giden_mesaj (yayin_zamani, olusturulma_zamani);
