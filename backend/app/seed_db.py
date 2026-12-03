@@ -12,19 +12,34 @@ def migrate_legacy_sqlite_schema() -> None:
         return
 
     inspector = inspect(engine)
-    if "olcum" not in inspector.get_table_names():
-        return
+    tables = set(inspector.get_table_names())
 
-    columns = {column["name"] for column in inspector.get_columns("olcum")}
-    if "oturum_id" not in columns:
-        # Eski demo kayıtları manuel oturum kabul edilir; ALTER mevcut verileri korur.
-        with engine.begin() as connection:
-            connection.execute(
-                text(
-                    "ALTER TABLE olcum "
-                    "ADD COLUMN oturum_id VARCHAR(36) NOT NULL DEFAULT 'manuel'"
+    if "olcum" in tables:
+        columns = {column["name"] for column in inspector.get_columns("olcum")}
+        if "oturum_id" not in columns:
+            # Eski demo kayıtları manuel oturum kabul edilir; ALTER mevcut verileri korur.
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "ALTER TABLE olcum "
+                        "ADD COLUMN oturum_id VARCHAR(36) NOT NULL DEFAULT 'manuel'"
+                    )
                 )
-            )
+
+    if "karantina_kaydi" in tables:
+        columns = {column["name"] for column in inspector.get_columns("karantina_kaydi")}
+        if "mesaj_kimligi" not in columns:
+            # Eski karantina kayıtları kimliksiz kalır; yeni kayıtlar benzersiz kimlik alabilir.
+            with engine.begin() as connection:
+                connection.execute(
+                    text("ALTER TABLE karantina_kaydi ADD COLUMN mesaj_kimligi VARCHAR(64)")
+                )
+                connection.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_karantina_kaydi_mesaj_kimligi "
+                        "ON karantina_kaydi (mesaj_kimligi)"
+                    )
+                )
 
 
 def ensure_seed_data(db: Session) -> None:
