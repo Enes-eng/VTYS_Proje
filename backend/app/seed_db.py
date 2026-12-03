@@ -1,13 +1,35 @@
 """Veritabanı tablolarını (yoksa) oluşturan ve örnek başlangıç verisini yükleyen yardımcı betik."""
-from sqlalchemy import select
+from sqlalchemy import inspect, select, text
 from sqlalchemy.orm import Session
 
 from .database import Base, SessionLocal, engine
 from .models import Cihaz, EsikKurali, Konum, Kullanici, Rol, Sensor
 
 
+def migrate_legacy_sqlite_schema() -> None:
+    """Eski yerel demo veritabanlarını mevcut ORM modeliyle uyumlu tutar."""
+    if engine.dialect.name != "sqlite":
+        return
+
+    inspector = inspect(engine)
+    if "olcum" not in inspector.get_table_names():
+        return
+
+    columns = {column["name"] for column in inspector.get_columns("olcum")}
+    if "oturum_id" not in columns:
+        # Eski demo kayıtları manuel oturum kabul edilir; ALTER mevcut verileri korur.
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "ALTER TABLE olcum "
+                    "ADD COLUMN oturum_id VARCHAR(36) NOT NULL DEFAULT 'manuel'"
+                )
+            )
+
+
 def ensure_seed_data(db: Session) -> None:
     """Roller, kullanıcılar, konum, ARD01 cihazı, 4 sensör kanalı ve varsayılan eşik kurallarını ekler."""
+    migrate_legacy_sqlite_schema()
     Base.metadata.create_all(bind=db.get_bind())
 
     roles_data = [
@@ -104,7 +126,6 @@ def ensure_seed_data(db: Session) -> None:
 
 
 if __name__ == "__main__":
-    Base.metadata.create_all(bind=engine)
     with SessionLocal() as session:
         ensure_seed_data(session)
     print("Başlangıç verisi başarıyla yüklendi.")

@@ -40,6 +40,9 @@ Gerçek Arduino yoksa sistem simülatörle de gösterilebilir (donanım ekibinin
 
 Aşağıdaki komutlar proje kök dizininde verilir (PowerShell veya bash).
 
+### Windows'ta Docker'sız demoyu tek tıkla başlatma
+Proje kökündeki `BASLAT_DEMO.bat` dosyasını çalıştırın. Yerel SQLite veritabanını hazırlar, sağlıklı çalışan API/Vite sunucularını yeniden kullanır, eksik sunucuları ayrı pencerelerde başlatır ve paneli tarayıcıda açar. Sunucu pencerelerini uygulamayı kullanırken açık bırakın. İlk kurulumda frontend paketleri eksikse önce `frontend` klasöründe `npm install` çalıştırın.
+
 ### 2.1 Veritabanı + RabbitMQ (tek komut)
 ```bash
 docker compose up -d
