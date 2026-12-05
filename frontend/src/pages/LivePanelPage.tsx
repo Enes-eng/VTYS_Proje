@@ -402,8 +402,15 @@ export function LivePanelPage({
 
       {/* Simülatör / Manuel Veri Girişi Çekmecesi */}
       {drawerOpen && (
-        <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)}>
-          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="drawer-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setDrawerOpen(false);
+            }
+          }}
+        >
+          <div className="drawer">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: "1.05rem" }}>Manuel Ölçüm & Simülatör</h3>
