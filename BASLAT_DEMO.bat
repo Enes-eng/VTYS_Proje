@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 setlocal EnableExtensions
 set "ROOT=%~dp0"
 set "BACKEND=%ROOT%backend"
@@ -19,14 +20,66 @@ if not exist "%FRONTEND%\node_modules\vite\bin\vite.js" (
     exit /b 1
 )
 
-echo Yerel demo veritabanı hazırlanıyor...
-pushd "%BACKEND%"
-set "DATABASE_URL=sqlite:///./local_demo.db"
-set "RABBITMQ_ENABLED=false"
-".venv\Scripts\python.exe" -m app.seed_db
+echo Docker Desktop kontrol ediliyor...
+where docker >nul 2>&1
+if errorlevel 1 (
+    echo Docker bulunamadı. Tam sistem (PostgreSQL + RabbitMQ + Workers) için Docker Desktop kurulu olmalıdır.
+    pause
+    exit /b 1
+)
+
+docker info >nul 2>&1
+if errorlevel 1 (
+    if exist "C:\Program Files\Docker\Docker\Docker Desktop.exe" (
+        echo Docker Desktop kapalı, otomatik başlatılıyor...
+        start "" "C:\Program Files\Docker\Docker\Docker Desktop.exe"
+        call :wait_docker
+        if errorlevel 1 (
+            echo Docker Desktop 90 saniye içinde hazır olmadı. Lütfen Docker Desktop penceresini kontrol edin.
+            pause
+            exit /b 1
+        )
+    ) else (
+        echo Docker daemon çalışmıyor. Lütfen Docker Desktop'ı başlatıp bu dosyayı yeniden çalıştırın.
+        pause
+        exit /b 1
+    )
+)
+
+echo PostgreSQL, RabbitMQ ve Tüketici (Workers) servisleri başlatılıyor...
+pushd "%ROOT%"
+docker compose --profile workers up -d --build
 if errorlevel 1 (
     popd
-    echo Veritabanı hazırlanamadı.
+    echo Docker servisleri başlatılamadı. Docker Desktop'ın çalıştığını kontrol edin.
+    pause
+    exit /b 1
+)
+popd
+
+echo PostgreSQL bekleniyor...
+call :wait_postgres
+if errorlevel 1 (
+    echo PostgreSQL 60 saniye içinde hazır olmadı.
+    pause
+    exit /b 1
+)
+
+echo RabbitMQ bekleniyor...
+call :wait_rabbitmq
+if errorlevel 1 (
+    echo RabbitMQ 60 saniye içinde 5672 portunu açmadı.
+    pause
+    exit /b 1
+)
+
+echo PostgreSQL şema migrasyonu kontrol ediliyor...
+pushd "%BACKEND%"
+set "DATABASE_URL=postgresql+psycopg://sensor_user:sensor_pass@localhost:5432/sensor_db"
+".venv\Scripts\python.exe" -m app.migrate
+if errorlevel 1 (
+    popd
+    echo Veritabanı migrasyonu başarısız oldu.
     pause
     exit /b 1
 )
@@ -34,13 +87,11 @@ popd
 
 call :check_api
 if not errorlevel 1 (
-    echo Backend ve ölçüm API'si zaten çalışıyor.
+    echo Backend API - PostgreSQL ve RabbitMQ zaten çalışıyor.
 ) else (
     call :get_api_pid
     if defined API_PID (
-        echo 8000 portu PID %API_PID% tarafından kullanılıyor, ancak demo API sağlıklı yanıt vermiyor.
-        echo İşlemi doğrulamadan kapatmayın. PID bilgisini şu komutla inceleyin:
-        echo   tasklist /FI "PID eq %API_PID%"
+        echo 8000 portundaki eski API penceresini kapatıp bu dosyayı yeniden çalıştırın. PID: %API_PID%
         pause
         exit /b 1
     )
@@ -61,8 +112,6 @@ if not errorlevel 1 (
     call :get_frontend_pid
     if defined FRONTEND_PID (
         echo 5173 portu PID %FRONTEND_PID% tarafından kullanılıyor, ancak Vite yanıt vermiyor.
-        echo İşlemi doğrulamadan kapatmayın. PID bilgisini şu komutla inceleyin:
-        echo   tasklist /FI "PID eq %FRONTEND_PID%"
         pause
         exit /b 1
     )
@@ -76,13 +125,41 @@ if not errorlevel 1 (
     )
 )
 
-echo Panel hazır: http://127.0.0.1:5173
+echo Tüm sistem hazır (PostgreSQL + RabbitMQ + Workers + FastAPI + React): http://127.0.0.1:5173
 start "" "http://127.0.0.1:5173"
 exit /b 0
 
+:wait_docker
+for /L %%N in (1,1,45) do (
+    docker info >nul 2>&1
+    if not errorlevel 1 exit /b 0
+    timeout /t 2 /nobreak >nul
+)
+exit /b 1
+
+:wait_postgres
+for /L %%N in (1,1,30) do (
+    docker exec sensor_postgres pg_isready -U sensor_user -d sensor_db >nul 2>&1
+    if not errorlevel 1 exit /b 0
+    timeout /t 2 /nobreak >nul
+)
+exit /b 1
+
 :check_api
-powershell -NoProfile -Command "try { $h = Invoke-RestMethod 'http://127.0.0.1:8000/api/health' -TimeoutSec 2; $null = Invoke-RestMethod 'http://127.0.0.1:8000/api/measurements?limit=1' -TimeoutSec 2; if ($h.database_connected) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
+powershell -NoProfile -Command "try { $h = Invoke-RestMethod 'http://127.0.0.1:8000/api/health' -TimeoutSec 2; $null = Invoke-RestMethod 'http://127.0.0.1:8000/api/measurements?limit=1' -TimeoutSec 2; if ($h.database_connected -and $h.rabbitmq_connected) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
 exit /b %errorlevel%
+
+:check_rabbitmq
+powershell -NoProfile -Command "$c = New-Object Net.Sockets.TcpClient; try { $c.Connect('127.0.0.1', 5672); exit 0 } catch { exit 1 } finally { $c.Dispose() }" >nul 2>&1
+exit /b %errorlevel%
+
+:wait_rabbitmq
+for /L %%N in (1,1,30) do (
+    call :check_rabbitmq
+    if not errorlevel 1 exit /b 0
+    timeout /t 2 /nobreak >nul
+)
+exit /b 1
 
 :get_api_pid
 set "API_PID="
