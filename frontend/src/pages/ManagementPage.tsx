@@ -390,10 +390,10 @@ export function ManagementPage({ canAdmin, canOperate, onDataMutated }: Manageme
           )}
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Sensör</th><th>Çarpan</th><th>Ofset</th><th>Durum</th><th>Not</th><th>Tarih</th></tr></thead>
+              <thead><tr><th>Sensör</th><th>Çarpan</th><th>Ofset</th><th>Durum</th><th>Not</th><th>Tarih</th><th>İşlem</th></tr></thead>
               <tbody>
                 {calibrations.length === 0 ? (
-                  <tr><td colSpan={6} style={{ textAlign: "center", color: "var(--text-muted)" }}>Henüz kalibrasyon kaydı yok (varsayılan 1.0 × ham + 0.0).</td></tr>
+                  <tr><td colSpan={7} style={{ textAlign: "center", color: "var(--text-muted)" }}>Henüz kalibrasyon kaydı yok (varsayılan 1.0 × ham + 0.0).</td></tr>
                 ) : calibrations.map((k) => (
                   <tr key={k.kalibrasyon_id}>
                     <td><strong>{k.sensor_adi}</strong></td>
@@ -402,6 +402,21 @@ export function ManagementPage({ canAdmin, canOperate, onDataMutated }: Manageme
                     <td><span className={`badge ${k.aktif ? "badge-ok" : "badge-bilgi"}`}>{k.aktif ? "Aktif" : "Geçmiş"}</span></td>
                     <td>{k.notlar || "—"}</td>
                     <td className="mono">{new Date(k.uygulama_zamani).toLocaleString("tr-TR")}</td>
+                    <td>
+                      <button
+                        className="btn btn-danger btn-sm"
+                        disabled={!canOperate}
+                        onClick={() =>
+                          api
+                            .deleteCalibration(k.kalibrasyon_id)
+                            .then(loadAll)
+                            .then(() => showSuccess("Kalibrasyon silindi."))
+                            .catch((e) => setError(e.message))
+                        }
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

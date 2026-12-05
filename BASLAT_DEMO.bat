@@ -23,7 +23,7 @@ if not exist "%FRONTEND%\node_modules\vite\bin\vite.js" (
 echo Docker Desktop kontrol ediliyor...
 where docker >nul 2>&1
 if errorlevel 1 (
-    echo Docker bulunamadı. Tam sistem (PostgreSQL + RabbitMQ + Workers) için Docker Desktop kurulu olmalıdır.
+    echo Docker bulunamadı. Tam sistem için Docker Desktop kurulu olmalıdır.
     pause
     exit /b 1
 )

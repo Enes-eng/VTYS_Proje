@@ -122,6 +122,7 @@ export const api = {
     request<Kalibrasyon[]>(sensorId ? `/api/calibrations?sensor_id=${sensorId}` : "/api/calibrations"),
   createCalibration: (data: { sensor_id: number; carpan: number; ofset: number; notlar?: string }) =>
     request<Kalibrasyon>("/api/calibrations", { method: "POST", body: JSON.stringify(data) }),
+  deleteCalibration: (id: number) => request<void>(`/api/calibrations/${id}`, { method: "DELETE" }),
 
   // Ölçümler
   getMeasurements: (params: {

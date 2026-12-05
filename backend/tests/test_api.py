@@ -127,6 +127,18 @@ def test_calibration_and_quarantine_reprocess(client: TestClient):
     assert ing.json()["ham_deger"] == 20.0
     assert ing.json()["deger"] == 22.5
 
+    # Kalibrasyon silinince sonraki ölçüm ham değerle kaydedilmeli
+    cal_id = cal.json()["kalibrasyon_id"]
+    del_cal = client.delete(f"/api/calibrations/{cal_id}", headers=headers)
+    assert del_cal.status_code == 204
+    ing_uncal = client.post(
+        "/api/measurements/ingest",
+        headers=headers,
+        json={"cihaz_kodu": "ARD01", "sensor_kodu": "SONAR01", "sira_no": 202, "deger": 20.0, "durum": "OK"},
+    )
+    assert ing_uncal.status_code == 201
+    assert ing_uncal.json()["deger"] == 20.0
+
     # Bozuk CSV satırı karantinaya düşmeli
     bad = client.post(
         "/api/measurements/ingest-raw",

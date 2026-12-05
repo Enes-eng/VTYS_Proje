@@ -368,3 +368,20 @@ def create_calibration(
     except SQLAlchemyError as exc:
         db.rollback()
         raise HTTPException(status_code=503, detail="Veritabanına erişilemiyor.") from exc
+
+
+@router.delete("/calibrations/{kalibrasyon_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_calibration(
+    kalibrasyon_id: int,
+    db: Session = Depends(get_db),
+    _: Kullanici = Depends(require_roles("admin", "operator")),
+):
+    cal = db.get(Kalibrasyon, kalibrasyon_id)
+    if cal is None:
+        raise HTTPException(status_code=404, detail="Kalibrasyon bulunamadı.")
+    try:
+        db.delete(cal)
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="Veritabanına erişilemiyor.") from exc
