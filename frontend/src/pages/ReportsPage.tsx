@@ -5,15 +5,19 @@ import type { ReportsOverview } from "../types";
 
 export function ReportsPage() {
   const [data, setData] = useState<ReportsOverview | null>(null);
+  const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setLoading(true);
     setError(null);
     try {
       const res = await api.getReportsOverview();
       setData(res);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Veritabanına erişilemiyor");
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -55,8 +59,8 @@ export function ReportsPage() {
             <BarChart3 size={18} color="#2563eb" />
             Sensör Güvenilirliği ve Ortalama Analizi
           </h2>
-          <button className="btn btn-sm" onClick={load}>
-            <RefreshCw size={14} /> Yenile
+          <button className="btn btn-sm" onClick={load} disabled={loading}>
+            <RefreshCw size={14} /> {loading ? "Yenileniyor..." : "Yenile"}
           </button>
         </div>
 

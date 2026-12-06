@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { Activity, BarChart3, Bell, Cpu, History, Settings } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Activity, BarChart3, Bell, Cpu, History, Pause, Settings } from "lucide-react";
 import { api, ApiError, setActiveUserId } from "./api";
 import { AlarmsPage } from "./pages/AlarmsPage";
 import { LivePanelPage } from "./pages/LivePanelPage";
@@ -46,6 +46,15 @@ export function App() {
   const [latestByKey, setLatestByKey] = useState<Record<string, LiveReading>>({});
   const [historyByKey, setHistoryByKey] = useState<Record<string, LiveReading[]>>({});
   const [globalDbError, setGlobalDbError] = useState<string | null>(null);
+
+  // Otomatik akış simülatörü sekme değişse de App seviyesinde çalışmaya devam eder
+  const [autoStream, setAutoStream] = useState<boolean>(false);
+  const simStateRef = useRef<Record<string, number>>({
+    SONAR01: 24.5,
+    DHT11_TEMP: 24.0,
+    DHT11_HUM: 52.0,
+    LDR01: 540,
+  });
 
   const loadBootstrap = useCallback(async () => {
     try {
@@ -206,6 +215,81 @@ export function App() {
   const canOperate = currentUser?.rol_adi === "admin" || currentUser?.rol_adi === "operator";
   const dbUnavailable = Boolean(globalDbError) || health === null || health.database_connected === false;
 
+  const sendSimulatedTick = useCallback(async () => {
+    if (sensors.length === 0) return;
+    const baseSira = Date.now();
+    for (let i = 0; i < sensors.length; i++) {
+      const s = sensors[i];
+      const code = s.sensor_kodu;
+
+      if (code === "SONAR01" && Math.random() < 0.12) {
+        await api.ingestMeasurement({
+          cihaz_kodu: s.cihaz_kodu || "ARD01",
+          sensor_kodu: code,
+          sira_no: baseSira + i,
+          deger: null,
+          durum: "TIMEOUT",
+          cihaz_zamani_ms: baseSira % 1000000,
+        });
+        continue;
+      }
+
+      const prev = simStateRef.current[code] ?? 25;
+      let nextVal = prev;
+      if (code === "SONAR01") {
+        nextVal =
+          Math.random() < 0.15
+            ? 11 + Math.random() * 3.5
+            : Math.max(8, Math.min(80, prev + (Math.random() - 0.5) * 8));
+        nextVal = Number(nextVal.toFixed(1));
+      } else if (code === "DHT11_TEMP") {
+        nextVal = Math.max(18, Math.min(36, prev + (Math.random() - 0.48) * 1.8));
+        nextVal = Number(nextVal.toFixed(1));
+      } else if (code === "DHT11_HUM") {
+        nextVal = Math.max(30, Math.min(85, prev + (Math.random() - 0.5) * 4));
+        nextVal = Number(nextVal.toFixed(1));
+      } else if (code === "LDR01") {
+        nextVal = Math.round(Math.max(80, Math.min(950, prev + (Math.random() - 0.5) * 120)));
+      } else {
+        nextVal = Number((prev + (Math.random() - 0.5) * 4).toFixed(1));
+      }
+      simStateRef.current[code] = nextVal;
+
+      await api.ingestMeasurement({
+        cihaz_kodu: s.cihaz_kodu || "ARD01",
+        sensor_kodu: code,
+        sira_no: baseSira + i,
+        deger: nextVal,
+        durum: "OK",
+        cihaz_zamani_ms: baseSira % 1000000,
+      });
+    }
+  }, [sensors]);
+
+  useEffect(() => {
+    if (!autoStream || !canOperate) {
+      if (autoStream && !canOperate) setAutoStream(false);
+      return;
+    }
+    let active = true;
+
+    const runTick = async () => {
+      if (!active) return;
+      try {
+        await sendSimulatedTick();
+      } catch {
+        if (active) setAutoStream(false);
+      }
+    };
+
+    runTick();
+    const id = window.setInterval(runTick, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [autoStream, canOperate, sendSimulatedTick]);
+
   return (
     <div className="layout-shell">
       <aside className="sidebar">
@@ -294,6 +378,16 @@ export function App() {
           </div>
 
           <div className="header-actions">
+            {autoStream && (
+              <button
+                className="btn btn-danger btn-sm"
+                onClick={() => setAutoStream(false)}
+                title="Arka planda çalışan otomatik veri akışını durdur"
+              >
+                <Pause size={13} />
+                Akış Aktif · Durdur
+              </button>
+            )}
             <select
               className="select"
               aria-label="Aktif Kullanıcı Rolü"
@@ -329,6 +423,9 @@ export function App() {
               latestByKey={latestByKey}
               historyByKey={historyByKey}
               canOperate={canOperate}
+              autoStream={autoStream}
+              onToggleAutoStream={() => setAutoStream((v) => !v)}
+              onSendSingleBurst={sendSimulatedTick}
               onDataMutated={loadBootstrap}
             />
           )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -22,6 +22,9 @@ interface LivePanelPageProps {
   latestByKey: Record<string, LiveReading>;
   historyByKey: Record<string, LiveReading[]>;
   canOperate: boolean;
+  autoStream: boolean;
+  onToggleAutoStream: () => void;
+  onSendSingleBurst: () => Promise<void>;
   onDataMutated: () => void;
 }
 
@@ -42,21 +45,15 @@ export function LivePanelPage({
   latestByKey,
   historyByKey,
   canOperate,
+  autoStream,
+  onToggleAutoStream,
+  onSendSingleBurst,
   onDataMutated,
 }: LivePanelPageProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [selectedKey, setSelectedKey] = useState<string>("");
   const [compareKey, setCompareKey] = useState<string>("");
   const [drawerOpen, setDrawerOpen] = useState(false);
-
-  // Otomatik sürekli akış simülatörü durumu
-  const [autoStream, setAutoStream] = useState<boolean>(false);
-  const simStateRef = useRef<Record<string, number>>({
-    SONAR01: 24.5,
-    DHT11_TEMP: 24.0,
-    DHT11_HUM: 52.0,
-    LDR01: 540,
-  });
 
   const [selectedSensorId, setSelectedSensorId] = useState<string>("");
   const [siraNo, setSiraNo] = useState<string>(() => String(Date.now()));
@@ -80,84 +77,6 @@ export function LivePanelPage({
       setSelectedSensorId(String(sensors[0].sensor_id));
     }
   }, [sensors, selectedKey, selectedSensorId]);
-
-  const sendSimulatedTick = useCallback(async () => {
-    if (sensors.length === 0) return;
-    const baseSira = Date.now();
-    for (let i = 0; i < sensors.length; i++) {
-      const s = sensors[i];
-      const code = s.sensor_kodu;
-
-      // HC-SR04 için ara sıra (~%12) gerçekçi TIMEOUT üret
-      if (code === "SONAR01" && Math.random() < 0.12) {
-        await api.ingestMeasurement({
-          cihaz_kodu: s.cihaz_kodu || "ARD01",
-          sensor_kodu: code,
-          sira_no: baseSira + i,
-          deger: null,
-          durum: "TIMEOUT",
-          cihaz_zamani_ms: baseSira % 1000000,
-        });
-        continue;
-      }
-
-      const prev = simStateRef.current[code] ?? 25;
-      let nextVal = prev;
-      if (code === "SONAR01") {
-        // Bazen < 15 cm eşiğinin altına insin ki canlı alarm da gözüksün
-        nextVal = Math.random() < 0.15 ? 11 + Math.random() * 3.5 : Math.max(8, Math.min(80, prev + (Math.random() - 0.5) * 8));
-        nextVal = Number(nextVal.toFixed(1));
-      } else if (code === "DHT11_TEMP") {
-        nextVal = Math.max(18, Math.min(36, prev + (Math.random() - 0.48) * 1.8));
-        nextVal = Number(nextVal.toFixed(1));
-      } else if (code === "DHT11_HUM") {
-        nextVal = Math.max(30, Math.min(85, prev + (Math.random() - 0.5) * 4));
-        nextVal = Number(nextVal.toFixed(1));
-      } else if (code === "LDR01") {
-        nextVal = Math.round(Math.max(80, Math.min(950, prev + (Math.random() - 0.5) * 120)));
-      } else {
-        nextVal = Number((prev + (Math.random() - 0.5) * 4).toFixed(1));
-      }
-      simStateRef.current[code] = nextVal;
-
-      await api.ingestMeasurement({
-        cihaz_kodu: s.cihaz_kodu || "ARD01",
-        sensor_kodu: code,
-        sira_no: baseSira + i,
-        deger: nextVal,
-        durum: "OK",
-        cihaz_zamani_ms: baseSira % 1000000,
-      });
-    }
-  }, [sensors]);
-
-  // Otomatik Akış Döngüsü (2 saniyede bir)
-  useEffect(() => {
-    if (!autoStream || !canOperate) return;
-    let active = true;
-
-    const runTick = async () => {
-      if (!active) return;
-      try {
-        await sendSimulatedTick();
-      } catch (err) {
-        if (active) {
-          setAutoStream(false);
-          setFeedback({
-            type: "err",
-            text: err instanceof ApiError ? err.message : "Otomatik akış durduruldu.",
-          });
-        }
-      }
-    };
-
-    runTick();
-    const id = window.setInterval(runTick, 2000);
-    return () => {
-      active = false;
-      window.clearInterval(id);
-    };
-  }, [autoStream, canOperate, sendSimulatedTick]);
 
   const activeSensor = useMemo(
     () => sensors.find((s) => `${s.cihaz_kodu || "ARD01"}:${s.sensor_kodu}` === selectedKey) || sensors[0],
@@ -208,7 +127,7 @@ export function LivePanelPage({
     setSubmitting(true);
     setFeedback(null);
     try {
-      await sendSimulatedTick();
+      await onSendSingleBurst();
       setFeedback({ type: "ok", text: "Tüm sensörler için örnek canlı ölçüm paketi gönderildi." });
       onDataMutated();
     } catch (err) {
@@ -264,7 +183,7 @@ export function LivePanelPage({
         <div style={{ display: "flex", flexWrap: "wrap", gap: "0.55rem" }}>
           <button
             className={`btn ${autoStream ? "btn-danger" : "btn-success"}`}
-            onClick={() => setAutoStream((v) => !v)}
+            onClick={onToggleAutoStream}
             disabled={!canOperate || sensors.length === 0}
           >
             {autoStream ? <Pause size={14} /> : <Play size={14} />}
