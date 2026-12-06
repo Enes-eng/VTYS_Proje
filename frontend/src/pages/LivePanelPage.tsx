@@ -62,7 +62,7 @@ export function LivePanelPage({
   const [siraNo, setSiraNo] = useState<string>(() => String(Date.now()));
   const [deger, setDeger] = useState<string>("24.6");
   const [durum, setDurum] = useState<"OK" | "TIMEOUT">("OK");
-  const [rawLine, setRawLine] = useState<string>("ARD01,SONAR01,99001,12500,24.6,OK");
+  const [rawLine, setRawLine] = useState<string>(() => `ARD01,SONAR01,${Date.now()},12500,24.6,OK`);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -225,9 +225,12 @@ export function LivePanelPage({
     try {
       await api.ingestRawCsv(rawLine);
       setFeedback({ type: "ok", text: "Ham CSV satırı başarıyla işlendi." });
+      setRawLine(`ARD01,SONAR01,${Date.now()},12500,24.6,OK`);
       onDataMutated();
     } catch (err) {
       setFeedback({ type: "err", text: err instanceof ApiError ? err.message : "Ham veri işlenemedi." });
+      setRawLine(`ARD01,SONAR01,${Date.now()},12500,24.6,OK`);
+      onDataMutated();
     } finally {
       setSubmitting(false);
     }
@@ -486,9 +489,19 @@ export function LivePanelPage({
                   onChange={(e) => setRawLine(e.target.value)}
                   placeholder="ARD01,SONAR01,1050,55000,24.6,OK"
                 />
-                <button className="btn" type="submit" disabled={!canOperate || submitting}>
-                  Ham Satırı İşle
-                </button>
+                <div style={{ display: "flex", gap: "0.5rem" }}>
+                  <button className="btn" type="submit" style={{ flex: 1 }} disabled={!canOperate || submitting}>
+                    Ham Satırı İşle
+                  </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={!canOperate || submitting}
+                    onClick={() => setRawLine(`ARD01,SONAR01,${Date.now()},12500,BOZUK,OK`)}
+                  >
+                    Bozuk Örnek Doldur
+                  </button>
+                </div>
               </form>
             </div>
           </div>
