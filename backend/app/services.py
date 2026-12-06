@@ -170,15 +170,24 @@ def parse_csv_line_to_ingest(raw_line: str) -> OlcumIngest:
         raise ValueError("Beklenen format: CIHAZ,SENSOR,SIRA_NO,ZAMAN_MS,DEGER,DURUM (6 alan)")
 
     cihaz_kodu, sensor_kodu, sira_str, zaman_str, deger_str, durum_str = parts
-    sira_no = int(sira_str)
-    cihaz_zamani_ms = int(zaman_str)
+    try:
+        sira_no = int(sira_str)
+    except ValueError as exc:
+        raise ValueError(f"Geçersiz sıra numarası (tam sayı olmalı): '{sira_str}'") from exc
+    try:
+        cihaz_zamani_ms = int(zaman_str)
+    except ValueError as exc:
+        raise ValueError(f"Geçersiz cihaz zamanı (tam sayı olmalı): '{zaman_str}'") from exc
     durum = durum_str.upper()
     if durum not in ("OK", "TIMEOUT", "HATALI"):
         raise ValueError(f"Geçersiz durum: {durum_str}")
 
     deger: float | None = None
     if durum == "OK":
-        deger = float(deger_str)
+        try:
+            deger = float(deger_str)
+        except ValueError as exc:
+            raise ValueError(f"Ölçüm değeri sayısal olmalıdır: '{deger_str}'") from exc
 
     return OlcumIngest(
         cihaz_kodu=cihaz_kodu,
