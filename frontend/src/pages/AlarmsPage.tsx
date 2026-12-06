@@ -114,94 +114,6 @@ export function AlarmsPage({ sensors, canOperate, canAdmin, onDataMutated }: Ala
       <div className="panel">
         <div className="panel-header">
           <h2 className="panel-title">
-            <Bell size={18} color="#d97706" />
-            Alarm Merkezi
-          </h2>
-          <select className="select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="">Tüm Durumlar</option>
-            <option value="acik">Açık Alarmlar</option>
-            <option value="onaylandi">Onaylananlar</option>
-            <option value="cozuldu">Çözülenler</option>
-          </select>
-        </div>
-
-        {alarms.length === 0 ? (
-          <div className="empty-state">Seçili filtrede alarm bulunmuyor.</div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Zaman</th>
-                  <th>Sensör</th>
-                  <th>Seviye</th>
-                  <th>Mesaj</th>
-                  <th>Durum</th>
-                  <th>Onay Bilgisi</th>
-                  <th>İşlem</th>
-                </tr>
-              </thead>
-              <tbody>
-                {alarms.map((a) => (
-                  <tr key={a.alarm_id}>
-                    <td className="mono">{new Date(a.tetiklenme_zamani).toLocaleString("tr-TR")}</td>
-                    <td>
-                      <strong>{a.sensor_adi}</strong> <span className="sensor-meta">({a.cihaz_kodu})</span>
-                    </td>
-                    <td>
-                      <span className={`badge badge-${a.seviye}`}>{a.seviye.toUpperCase()}</span>
-                    </td>
-                    <td>{a.mesaj}</td>
-                    <td>
-                      <span className={`badge badge-${a.durum}`}>{a.durum}</span>
-                    </td>
-                    <td>
-                      {a.onaylayan_adi ? `${a.onaylayan_adi} (${a.onay_notu || "Not yok"})` : "—"}
-                    </td>
-                    <td>
-                      {a.durum === "acik" && (
-                        <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
-                          <input
-                            className="input"
-                            style={{ width: 130, padding: "0.28rem 0.5rem" }}
-                            placeholder="Onay notu"
-                            value={noteById[a.alarm_id] || ""}
-                            onChange={(e) =>
-                              setNoteById((prev) => ({ ...prev, [a.alarm_id]: e.target.value }))
-                            }
-                            disabled={!canOperate}
-                          />
-                          <button
-                            className="btn btn-success btn-sm"
-                            onClick={() => handleAck(a.alarm_id)}
-                            disabled={!canOperate}
-                          >
-                            <CheckCircle2 size={14} />
-                            Onayla
-                          </button>
-                        </div>
-                      )}
-                      {a.durum === "onaylandi" && (
-                        <button
-                          className="btn btn-sm"
-                          onClick={() => handleResolve(a.alarm_id)}
-                          disabled={!canOperate}
-                        >
-                          Çözüldü
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <div className="panel">
-        <div className="panel-header">
-          <h2 className="panel-title">
             <ShieldAlert size={18} color="#2563eb" />
             Eşik Kuralları ({rules.length})
           </h2>
@@ -334,6 +246,94 @@ export function AlarmsPage({ sensors, canOperate, canAdmin, onDataMutated }: Ala
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-header">
+          <h2 className="panel-title">
+            <Bell size={18} color="#d97706" />
+            Alarm Merkezi
+          </h2>
+          <select className="select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">Tüm Durumlar</option>
+            <option value="acik">Açık Alarmlar</option>
+            <option value="onaylandi">Onaylananlar</option>
+            <option value="cozuldu">Çözülenler</option>
+          </select>
+        </div>
+
+        {alarms.length === 0 ? (
+          <div className="empty-state">Seçili filtrede alarm bulunmuyor.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Zaman</th>
+                  <th>Sensör</th>
+                  <th>Seviye</th>
+                  <th>Mesaj</th>
+                  <th>Durum</th>
+                  <th>Onay Bilgisi</th>
+                  <th>İşlem</th>
+                </tr>
+              </thead>
+              <tbody>
+                {alarms.map((a) => (
+                  <tr key={a.alarm_id}>
+                    <td className="mono">{new Date(a.tetiklenme_zamani).toLocaleString("tr-TR")}</td>
+                    <td>
+                      <strong>{a.sensor_adi}</strong> <span className="sensor-meta">({a.cihaz_kodu})</span>
+                    </td>
+                    <td>
+                      <span className={`badge badge-${a.seviye}`}>{a.seviye.toUpperCase()}</span>
+                    </td>
+                    <td>{a.mesaj}</td>
+                    <td>
+                      <span className={`badge badge-${a.durum}`}>{a.durum}</span>
+                    </td>
+                    <td>
+                      {a.onaylayan_adi ? `${a.onaylayan_adi} (${a.onay_notu || "Not yok"})` : "—"}
+                    </td>
+                    <td>
+                      {a.durum === "acik" && (
+                        <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+                          <input
+                            className="input"
+                            style={{ width: 130, padding: "0.28rem 0.5rem" }}
+                            placeholder="Onay notu"
+                            value={noteById[a.alarm_id] || ""}
+                            onChange={(e) =>
+                              setNoteById((prev) => ({ ...prev, [a.alarm_id]: e.target.value }))
+                            }
+                            disabled={!canOperate}
+                          />
+                          <button
+                            className="btn btn-success btn-sm"
+                            onClick={() => handleAck(a.alarm_id)}
+                            disabled={!canOperate}
+                          >
+                            <CheckCircle2 size={14} />
+                            Onayla
+                          </button>
+                        </div>
+                      )}
+                      {a.durum === "onaylandi" && (
+                        <button
+                          className="btn btn-sm"
+                          onClick={() => handleResolve(a.alarm_id)}
+                          disabled={!canOperate}
+                        >
+                          Çözüldü
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
